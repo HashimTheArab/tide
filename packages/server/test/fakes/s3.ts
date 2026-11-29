@@ -210,7 +210,7 @@ export async function startFakeS3(): Promise<FakeS3> {
         return res.writeHead(204).end();
       }
       if (req.method !== "GET") return s3Error(res, 405, "MethodNotAllowed");
-      get(key, res);
+      get(key, res, acceptsGzip(req.headers["accept-encoding"]));
       const hook = getHooks.get(key);
       getHooks.delete(key);
       hook?.();
@@ -248,7 +248,8 @@ export async function startFakeS3(): Promise<FakeS3> {
     return undefined;
   }
 
-  function get(key: string, res: ServerResponse): void {
+  /** Serves `key`; a stored object is gzipped on the fly when the request accepts gzip, as R2 does. */
+  function get(key: string, res: ServerResponse, gzip: boolean): void {
     const stored = objects.get(key);
     switch (behaviours.get(key)) {
       case "internal-error":
@@ -326,13 +327,15 @@ export async function startFakeS3(): Promise<FakeS3> {
         break;
     }
     if (stored === undefined) return s3Error(res, 404, "NoSuchKey");
+    const body = gzip ? gzipSync(stored) : stored;
     res
       .writeHead(200, {
         ...headersOf.get(stored),
-        "content-length": stored.length,
+        ...(gzip ? { "content-encoding": "gzip" } : {}),
+        "content-length": body.length,
         etag: etagOf(stored),
       })
-      .end(stored);
+      .end(body);
   }
 
   function list(params: URLSearchParams, res: ServerResponse): void {
@@ -483,6 +486,15 @@ export async function startFakeS3(): Promise<FakeS3> {
       return new Promise((resolve) => server.close(() => resolve()));
     },
   };
+}
+
+/** Whether an Accept-Encoding value allows gzip: named, or covered by `*`, with a nonzero q. */
+function acceptsGzip(value: string | undefined): boolean {
+  return (value ?? "").split(",").some((coding) => {
+    const [name = "", ...params] = coding.split(";").map((p) => p.trim().toLowerCase());
+    const q = params.find((p) => p.startsWith("q="));
+    return (name === "gzip" || name === "*") && (q === undefined || Number(q.slice(2)) > 0);
+  });
 }
 
 /** Checks the declared SignedHeaders, then recomputes the signature over the path, query and those headers. */

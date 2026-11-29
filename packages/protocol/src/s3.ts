@@ -193,7 +193,8 @@ export async function awsFetch(
   const { host: _, ...headers } = signed; // fetch sets Host itself.
   return fetch(url, {
     method,
-    headers: { ...headers, authorization },
+    // fetch asks for gzip by default and R2 then compresses on the fly. Unsigned, since some providers rewrite it.
+    headers: { ...headers, authorization, "accept-encoding": "identity" },
     ...(body === undefined ? {} : { body }),
     redirect: "manual", // workerd has no "error" mode; a 3xx sends no credential to another origin.
     signal,
