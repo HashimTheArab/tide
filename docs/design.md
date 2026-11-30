@@ -936,7 +936,8 @@ read, and its stdout lines hold no tokens. A key without the binding fails at st
 **Install token.** For a request whose `EAS-Client-ID` is exactly one UUID (stock clients send a random per-install
 UUID on manifest and asset requests), `index1` is the first 8 bytes, in hex, of
 `HMAC-SHA256(HMAC-SHA256(key, "<UTC date YYYY-MM-DD>"), <lowercased client ID>)`. A request without one writes no point,
-so probes are never counted as installs.
+nor does one whose ID starts `00000000-0000-4000-8000-`, as every ID `tide probe` sends does, so probes are never
+counted as installs.
 
 - One install has one token per UTC day, and two installs collide with odds of about n²/2^65, so distinct tokens in
   a day are that day's installs. Tokens of one install on two days are unrelated, so installs are counted per day

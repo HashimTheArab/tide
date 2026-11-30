@@ -439,6 +439,7 @@ export function deviceCases(harness: DeviceHarness): void {
     ["no client ID", {}],
     ["a malformed client ID", { "eas-client-id": "not-a-uuid" }],
     ["a repeated client ID", { "eas-client-id": `${CLIENT_LOW}, ${CLIENT_HIGH}` }],
+    ["a probe's client ID", { "eas-client-id": ID(42).toUpperCase() }],
   ])("a check with %s records no devices point", async (_, headers) => {
     const { points } = await capture(() => manifest(headers));
     expect(points).toEqual([]);

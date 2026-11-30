@@ -178,6 +178,9 @@ export function expectedKeyId(header: string | undefined): string | undefined {
   }
 }
 
+/** Starts every `EAS-Client-ID` `tide probe` sends; a random v4 UUID starts so with odds of 2^-74. */
+export const PROBE_CLIENT_ID_PREFIX = "00000000-0000-4000-8000-";
+
 /** Returns an `EAS-Client-ID` value lowercased when it is exactly one UUID, else undefined. */
 export function clientIdOf(header: string | undefined): string | undefined {
   const id = header?.toLowerCase();

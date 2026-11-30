@@ -13,6 +13,7 @@ import {
   assetContentType,
   baseKey,
   clientIdOf,
+  PROBE_CLIENT_ID_PREFIX,
   contentKey,
   decodeBaseRecord,
   decodeNoUpdate,
@@ -72,10 +73,11 @@ export function createApp(store: Store, options: AppOptions = {}): Hono {
   }
   const { devices } = options;
   const tokens = devices === undefined ? undefined : installTokens(devices.key);
-  /** Records the devices point `point` makes for a request's `EAS-Client-ID`; nothing without a usable one. */
+  /** Records the devices point `point` makes for a request's `EAS-Client-ID`; nothing without one or for a probe's. */
   const recordDevice = async (header: string | undefined, point: (token: string) => DataPoint) => {
     const id = clientIdOf(header);
     if (devices === undefined || tokens === undefined || id === undefined) return;
+    if (id.startsWith(PROBE_CLIENT_ID_PREFIX)) return;
     try {
       record(devices.sink, point(await tokens(id)));
     } catch (e) {

@@ -39,6 +39,7 @@ export {
   replyKey,
   rolloutBucket,
   clientIdOf,
+  PROBE_CLIENT_ID_PREFIX,
   rolloutSide,
 } from "./reply.ts";
 export type { S3Config, S3Operation, S3Request, SigV4Credentials } from "./s3.ts";
