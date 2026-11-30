@@ -36,7 +36,7 @@ export interface FakeSqlApi {
 
 /**
  * Starts a fake of Cloudflare's Analytics Engine SQL API on 127.0.0.1. It runs the SQL it is sent over the stored
- * points in SQLite, rewriting only the dialect's `position`, `NOW() - INTERVAL` and `FORMAT JSON`, so a query that
+ * points in SQLite, rewriting only the dialect's `position`, `toStartOfDay`, `toDateTime`, `NOW() - INTERVAL` and `FORMAT JSON`, so a query that
  * counts rows or reads the wrong column gets the wrong answer.
  */
 export async function startFakeSqlApi(): Promise<FakeSqlApi> {
@@ -77,6 +77,11 @@ export async function startFakeSqlApi(): Promise<FakeSqlApi> {
       const statement = query
         .replace(/\nFORMAT JSON$/, "")
         .replace(/NOW\(\) - INTERVAL '(\d+)' HOUR/, "unixepoch() - $1 * 3600")
+        .replace(/toDateTime\(('[\d -:]+')\)/g, "unixepoch($1)")
+        .replace(
+          /toStartOfDay\(timestamp\)/g,
+          "strftime('%Y-%m-%d 00:00:00', timestamp, 'unixepoch')",
+        )
         .replace(/position\(('[^']*') IN (\w+)\)/g, "instr($2, $1)");
       if (!query.endsWith("\nFORMAT JSON")) throw new Error("not FORMAT JSON");
       data = db.prepare(statement).all();

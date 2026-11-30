@@ -740,6 +740,31 @@ bucket and no project code, and it opens no file for writing.
   identity check compares. Exit 0, or 2 on any refusal with nothing on stdout. No message carries a key,
   credential or provider text.
 
+### `tide dashboard`
+
+`tide dashboard --out <file.html> [--window <n>d]` writes one page an operator opens in a browser: per channel,
+runtime and platform, every update the bucket's release records and notes name, newest first, with its message, commit,
+time and state, and with the analytics variables of `tide stats` set, installs per day, failures, crashes and patch
+savings from the devices dataset (`TIDE_DEVICES_DATASET`, default `tide_devices`) over the window: whole UTC days
+ending today (default 30d, at most 89d). It reads the bucket read-only and writes only the page, mode 0600; it serves nothing, so the page is as
+private as the file. It runs no script, loads nothing and holds no install token, only counts. Rollout, rollback and
+republish stay CLI commands.
+
+- **State** comes from the pointer, the release records and the notes. The update a pointer serves is live, as is a
+  rollout's earlier side below 100%; a rollout's new side is rolling out at its percentage, or reverted at 0. An
+  update replaced by a rollback to the embedded update, or by an update serving an earlier one's launch bundle again
+  (`rollback --to`, or a republish of old code), is rolled back; any other replaced one is replaced. Without notes,
+  from CLIs before them, only a current `rollBackToEmbedded` marks the update it replaced.
+- **Installs** are distinct install tokens per UTC day, by the channel, runtime, platform and update the check
+  named, so an install that ran two updates that day counts under each; IDs that no record names, such as embedded
+  builds, are one row. Analytics Engine samples busy data, so every count can miss rare checks. Failed and crashed count install-days: a
+  token that day listed the update as failed, or sent a fatal error while running it. Saved is the stored bytes that
+  patch downloads did not send, per launch bundle, shown on each update with that bundle.
+- **Node.** The page lists updates and their state from any bucket; the counts need Analytics Engine, so a Node
+  deployment has none (Devices dataset).
+- Exit codes as `tide stats` (2 usage or configuration, 3 to 5 the SQL API), and 1 when the bucket cannot be read.
+  No page is written unless every read succeeds; an unreadable record or note is left out and counted on the page.
+
 ## Keys
 
 A leaked key can ship code to every installed app. Publish only from CI, and sign through KMS where possible. In

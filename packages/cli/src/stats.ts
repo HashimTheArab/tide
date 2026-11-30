@@ -9,7 +9,7 @@ import { PROBE_EXIT } from "./probe.ts";
 import { targetProblem } from "./publish-record.ts";
 
 /** Exit codes; no other Tide command exits with `badUpdate`'s. */
-const STATS_EXIT = {
+export const STATS_EXIT = {
   usage: PROBE_EXIT.usage,
   unreachable: PROBE_EXIT.unreachable,
   status: PROBE_EXIT.status,
@@ -32,7 +32,7 @@ const MAX_REPLY_BYTES = 1024 * 1024;
 const TIMEOUT_MS = 30_000;
 const SCHEMA = 1;
 
-const SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+export const SQL_IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const ACCOUNT_ID = /^[0-9a-f]{32}$/;
 const BEARER = /^[\x21-\x7e]{1,1024}$/;
 const WINDOW = /^([1-9]\d{0,3})([hd])$/;
@@ -49,7 +49,7 @@ const OUTCOME = /^(?:failed|running)$/;
 const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
 /** A run without a result, so never a bad update. Its message is fixed text and statuses, never a value or a body. */
-class StatsFailure extends Error {
+export class StatsFailure extends Error {
   readonly failure: Exclude<keyof typeof STATS_EXIT, "badUpdate">;
 
   constructor(failure: StatsFailure["failure"], message: string) {
@@ -309,7 +309,7 @@ function thresholdOf(
 }
 
 /** Returns the account's SQL API path and the token; no message echoes either. */
-function apiOf(env: Env): { readonly path: string; readonly token: string } {
+export function apiOf(env: Env): SqlApi {
   const account = read(env, ACCOUNT);
   const token = read(env, TOKEN);
   if (account === undefined || token === undefined) {
@@ -324,8 +324,20 @@ function apiOf(env: Env): { readonly path: string; readonly token: string } {
   return { path: `/client/v4/accounts/${account}/analytics_engine/sql`, token };
 }
 
-/** Sends one query under a deadline that covers its reply's body, and returns that body. */
-async function send(url: string, token: string, sql: string, timeoutMs: number) {
+/** Where queries go: the account's SQL API path and its token. */
+export interface SqlApi {
+  readonly path: string;
+  readonly token: string;
+}
+
+/** Sends one query under a deadline that covers its reply's body, and returns that body, at most `maxBytes`. */
+export async function send(
+  url: string,
+  token: string,
+  sql: string,
+  timeoutMs: number,
+  maxBytes = MAX_REPLY_BYTES,
+) {
   const signal = AbortSignal.timeout(timeoutMs);
   const unreachable = () =>
     new StatsFailure(
@@ -353,12 +365,12 @@ async function send(url: string, token: string, sql: string, timeoutMs: number) 
   }
   let body;
   try {
-    body = await readLimited(res, MAX_REPLY_BYTES);
+    body = await readLimited(res, maxBytes);
   } catch {
     throw unreachable();
   }
   if (body === undefined) {
-    throw new StatsFailure("unparseable", `the SQL API's reply is over ${MAX_REPLY_BYTES} bytes`);
+    throw new StatsFailure("unparseable", `the SQL API's reply is over ${maxBytes} bytes`);
   }
   return body;
 }
