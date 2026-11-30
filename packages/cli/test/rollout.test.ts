@@ -809,7 +809,7 @@ describe("on s3", () => {
       expect(rerun.out.map((l) => l.split(" ")[0])).toEqual([IOS, ANDROID]);
       expect(rolloutAt(s, ANDROID).percent).toBe(50);
 
-      // Another percentage, or another export, is not this publish's retry.
+      // Another percentage, export or note is not this publish's retry.
       const before = s.snapshot();
       expect((await publishTo(s, dir, ["--rollout", "60"])).err).toEqual([
         `tide: ${IOS} already stages this export at 50%: change it with tide rollout`,
@@ -818,6 +818,8 @@ describe("on s3", () => {
         env: { ...env(s.env), TIDE_ASSET_URL: "https://assets2.example.com" },
       });
       expect(changed.err).toEqual([`tide: ${HOLDS(IOS)}`]);
+      const relabelled = await publishTo(s, dir, ["--rollout", "50", "--message", "another"]);
+      expect(relabelled.err).toEqual([`tide: ${HOLDS(IOS)}`]);
       expect(s.snapshot()).toEqual(before);
     }
   });

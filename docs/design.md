@@ -587,9 +587,9 @@ not: `<key> <new updateId> <percent>`. Exit codes as publish: 0, 2 refused befor
   version-1 reply stamped after both of its sides: a pointer's time is the newest time it holds.
 - **Retry.** Each command converges under the writer job's retry loop (`deploy.md`, Publishing). `tide rollout`
   writes nothing to a target already at its goal. `publish --rollout` skips a target whose unfinished rollout is at the
-  same percentage and whose new update's release record is the one this export would write there (same code, channel,
-  URLs and `expoClient`), once both its sides verify, and prints that target's stored line; at another percentage it
-  refuses. So a rerun after a partial write, or after a committed PUT whose response was lost, writes only the
+  same percentage and whose new update's release record and note are the ones this export would write there (same
+  code, channel, URLs, `expoClient`, message and commit), once both its sides verify, and prints that target's stored
+  line; at another percentage it refuses. So a rerun after a partial write, or after a committed PUT whose response was lost, writes only the
   targets left.
 - **Probe.** `tide probe` sends no `EAS-Client-ID`, so below 100% it checks the earlier side. With `--rollout-side new
   --rollout-update <updateId>` it checks the new one (`tide probe`).

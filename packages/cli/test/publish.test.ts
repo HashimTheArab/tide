@@ -1,6 +1,15 @@
-import { execFileSync } from "node:child_process";
-import { cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -290,6 +299,49 @@ describe("publish to disk", () => {
       err: [`tide: ${message}`],
     });
     expect(tree(root)).toEqual(before);
+  });
+
+  test("deploy.md's publish loop labels the update with any commit message's first line, or none", () => {
+    const deploy = readFileSync(fileURLToPath(new URL("../../../docs/deploy.md", import.meta.url)));
+    const recipe = /```sh\n((?:(?!```)[\s\S])*?tide publish --from[\s\S]*?)```/.exec(
+      deploy.toString(),
+    )![1]!;
+    const temp = tempRoot();
+    renameSync(artifact(), join(temp, "export"));
+    mkdirSync(join(temp, "bin"));
+    writeFileSync(
+      join(temp, "bin/tide"),
+      `#!/bin/sh\nexec "${process.execPath}" "${MAIN}" "$@"\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const root = tempRoot();
+    const sha = "0123456789abcdef".repeat(2) + "01234567";
+    for (const [message, label] of [
+      [`- fix the login screen\r\n\n${"Details. ".repeat(200)}`, "- fix the login screen"],
+      ["x".repeat(1100), "x".repeat(1024)],
+      ["", null],
+    ] as const) {
+      const { status, stdout } = spawnSync("sh", ["-c", recipe], {
+        env: {
+          ...env({ TIDE_DISK_DIR: root }),
+          PATH: `${join(temp, "bin")}:${process.env.PATH}`,
+          RUNNER_TEMP: temp,
+          MESSAGE: message,
+          GITHUB_SHA: sha,
+        },
+        encoding: "utf8",
+      });
+      expect(status).toBe(0);
+      const id = stdout.split(" ")[1]!;
+      const note = diskObjects(root).get(noteKey(id))!;
+      expect(JSON.parse(new TextDecoder().decode(note))).toEqual({
+        version: 1,
+        message: label,
+        commit: sha,
+      });
+    }
   });
 
   describe("asset key identity", () => {

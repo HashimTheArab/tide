@@ -1,17 +1,20 @@
 import { parseArgs } from "node:util";
 
 import type { Rollout } from "@tide-ota/protocol";
-import { ProtocolError, encodeRollout, replyKey } from "@tide-ota/protocol";
+import { MAX_REPLY_BYTES, ProtocolError, encodeRollout, replyKey } from "@tide-ota/protocol";
 
 import type { Env, Identity, Writer } from "./keys.ts";
 import type { PointerState } from "./pointer.ts";
+import type { NoteText } from "./publish-record.ts";
 import type { DraftRecord, PointerWrite, PublishOptions } from "./publish.ts";
 import type { Side } from "./status.ts";
 import { buildIdentity, checkCopied, checkLive, sameBytes, servingBucket } from "./keys.ts";
 import { readPointer, writePointer } from "./pointer.ts";
 import {
   PublishError,
+  encodeNote,
   encodeRecord,
+  noteKey,
   platformsOf,
   readReleaseRecord,
   recordKey,
@@ -157,7 +160,7 @@ export async function earlierOf(
 
 /**
  * Returns the report of a target an earlier run of this same publish already staged: its pointer holds an unfinished
- * rollout whose new update's release record is `draft`'s. At `percent` it is skipped once both sides verify; at another
+ * rollout whose new update's release record is `draft`'s and whose note is `text`'s. At `percent` it is skipped once both sides verify; at another
  * it refuses. A complete rollout is no partial run: its new reply becomes the earlier one.
  */
 export async function stagedRollout(
@@ -165,6 +168,7 @@ export async function stagedRollout(
   target: { readonly key: string; readonly previous: PointerState },
   draft: DraftRecord,
   percent: number,
+  text: NoteText,
 ): Promise<PointerWrite | undefined> {
   const { key, previous } = target;
   const { reply, sides = [] } = previous;
@@ -175,6 +179,8 @@ export async function stagedRollout(
   if (!sameBytes(encodeRecord({ ...draft, updateId, createdAt }), encodeRecord(record))) {
     return undefined;
   }
+  const note = await writer.bucket.get(noteKey(updateId), MAX_REPLY_BYTES);
+  if (note === undefined || !sameBytes(note.bytes, encodeNote(text))) return undefined;
   if (reply.percent !== percent) {
     throw new PublishError(
       `${key} already stages this export at ${reply.percent}%: change it with tide rollout`,

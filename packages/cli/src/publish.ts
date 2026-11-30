@@ -226,7 +226,7 @@ async function prepare(
     };
     let earlier;
     if (percent !== undefined) {
-      const staged = await stagedRollout(writer, t, draft, percent);
+      const staged = await stagedRollout(writer, t, draft, percent, text);
       if (staged !== undefined) {
         writes.push(staged);
         continue;
