@@ -178,13 +178,13 @@ export function expectedKeyId(header: string | undefined): string | undefined {
   }
 }
 
-/** Returns `header` lowercased when it is exactly one UUID, else undefined. */
-export function rolloutClientId(header: string | undefined): string | undefined {
+/** Returns an `EAS-Client-ID` value lowercased when it is exactly one UUID, else undefined. */
+export function clientIdOf(header: string | undefined): string | undefined {
   const id = header?.toLowerCase();
   return id !== undefined && UUID.test(id) ? id : undefined;
 }
 
-/** Returns the bucket, 0 to 9999, of a `rolloutClientId` result in the rollout of `updateId`. */
+/** Returns the bucket, 0 to 9999, of a `clientIdOf` result in the rollout of `updateId`. */
 export async function rolloutBucket(clientId: string, updateId: string): Promise<number> {
   const input = encoder.encode(`${updateId}:${clientId}`);
   const digest = await crypto.subtle.digest("SHA-256", input);
@@ -200,7 +200,7 @@ export async function rolloutSide(
   clientIdHeader: string | undefined,
 ): Promise<"new" | "earlier"> {
   if (rollout.percent === 100) return "new";
-  const id = rolloutClientId(clientIdHeader);
+  const id = clientIdOf(clientIdHeader);
   if (id === undefined) return "earlier";
   const bucket = await rolloutBucket(id, rollout.new.updateId);
   return bucket < Math.round(rollout.percent * 100) ? "new" : "earlier";

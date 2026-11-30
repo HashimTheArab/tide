@@ -15,15 +15,16 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { AddressInfo } from "node:net";
 import { serve } from "@hono/node-server";
-import { afterAll, beforeAll, describe, expect, onTestFinished, test } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, onTestFinished, test } from "vitest";
 
 import { NO_UPDATE_KEY, contentKey, diskPath, replyKey, sha256Base64Url } from "@tide-ota/protocol";
 
-import type { AnalyticsSink, ManifestPoint } from "../../src/core/analytics.ts";
+import type { AnalyticsSink, DataPoint } from "../../src/core/analytics.ts";
+import type { Fault } from "../shared/analytics-cases.ts";
 import type { Harness } from "../shared/server-cases.ts";
 import { createApp } from "../../src/core/app.ts";
 import { diskStore, startServer, storeFromEnv } from "../../src/node.ts";
-import { analyticsCases, faultySink } from "../shared/analytics-cases.ts";
+import { analyticsCases, deviceCases, faultySink } from "../shared/analytics-cases.ts";
 import { CLIENT_LOW, fixture } from "../shared/fixtures.ts";
 import { bundleCases, manifestCases, serverCases } from "../shared/server-cases.ts";
 import { ENTRY, runEntry } from "./entry.ts";
@@ -105,8 +106,13 @@ describe("node app with an analytics sink", () => {
   const root = tempRoot();
   let base = "";
   let sink: AnalyticsSink = () => undefined;
+  let devices: AnalyticsSink = () => undefined;
   beforeAll(async () => {
-    const app = createApp(diskStore(root), { appId: "tide-test", analytics: (p) => sink(p) });
+    const app = createApp(diskStore(root), {
+      appId: "tide-test",
+      analytics: (p) => sink(p),
+      devices: { key: inject("deviceKey"), sink: (p) => devices(p) },
+    });
     const server = await new Promise<ReturnType<typeof serve>>((resolve) => {
       const s = serve({ fetch: app.fetch, port: 0 }, () => resolve(s));
     });
@@ -114,23 +120,47 @@ describe("node app with an analytics sink", () => {
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   });
 
+  /** Routes `set`'s points to a list until the test ends; with `fault`, each write then fails that way. */
+  const capturing = (set: (sink: AnalyticsSink) => void, fault?: Fault) => {
+    const points: DataPoint[] = [];
+    const fail = fault === undefined ? undefined : faultySink(fault);
+    set((point) => {
+      points.push(point);
+      return fail?.();
+    });
+    onTestFinished(() => {
+      set(() => undefined);
+    });
+    return () => points;
+  };
+  const harness = {
+    fetch: (path: string, init?: RequestInit) => fetch(`${base}${path}`, init),
+    request: (path: string, headers: Readonly<Record<string, string>>) =>
+      exactRequest(`${base}${path}`, headers),
+    put: (key: string, bytes: Uint8Array<ArrayBuffer>) => replace(root, diskPath(key), bytes),
+    putFault: (key: string) => replace(root, diskPath(key)),
+  };
   analyticsCases({
-    request: (path, headers) => exactRequest(`${base}${path}`, headers),
-    put: (key, bytes) => replace(root, diskPath(key), bytes),
-    putFault: (key) => replace(root, diskPath(key)),
-    capture(fault) {
-      const points: ManifestPoint[] = [];
-      const fail = fault === undefined ? undefined : faultySink(fault);
-      sink = (point) => {
-        points.push(point);
-        return fail?.();
-      };
-      onTestFinished(() => {
-        sink = () => undefined;
-      });
-      return () => points;
-    },
+    ...harness,
+    capture: (fault) => capturing((s) => (sink = s), fault),
   });
+  describe("devices", () => {
+    deviceCases({
+      ...harness,
+      deviceKey: inject("deviceKey"),
+      captureDevices: (fault) => capturing((s) => (devices = s), fault),
+    });
+  });
+});
+
+test("a devices key shorter than 32 characters fails at startup", () => {
+  const devices = { key: "k".repeat(31), sink: () => undefined };
+  expect(() => createApp(diskStore(tempRoot()), { devices })).toThrow(
+    "TIDE_DEVICE_KEY must be at least 32 characters",
+  );
+  expect(() =>
+    createApp(diskStore(tempRoot()), { devices: { ...devices, key: "k".repeat(32) } }),
+  ).not.toThrow();
 });
 
 /** Sends one stock iOS request for `channel` to the server at `base`. */

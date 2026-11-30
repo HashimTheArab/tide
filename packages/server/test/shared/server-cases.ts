@@ -204,7 +204,7 @@ interface Pair {
   readonly patchKey: string;
 }
 
-async function pair(
+export async function pair(
   base: Uint8Array<ArrayBuffer>,
   target: Uint8Array<ArrayBuffer>,
   patch: Uint8Array<ArrayBuffer>,

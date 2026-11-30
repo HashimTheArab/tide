@@ -14,7 +14,7 @@ import {
   parseSfvDictionary,
   readLimited,
   rolloutBucket,
-  rolloutClientId,
+  clientIdOf,
   verifyChainedSignature,
   verifyExpoSignature,
 } from "@tide-ota/protocol";
@@ -213,7 +213,7 @@ async function configure(args: readonly string[], env: Env): Promise<Probe> {
 /** Returns a client ID in bucket 0 of `updateId`'s rollout, on its new side at every percentage but 0; the same each run. */
 async function newSideClient(updateId: string): Promise<string> {
   for (let i = 0; i < MAX_CLIENT_IDS; i++) {
-    const id = rolloutClientId(`00000000-0000-4000-8000-${i.toString(16).padStart(12, "0")}`);
+    const id = clientIdOf(`00000000-0000-4000-8000-${i.toString(16).padStart(12, "0")}`);
     if (id !== undefined && (await rolloutBucket(id, updateId)) === 0) return id;
   }
   throw new Error("no client ID in bucket 0");

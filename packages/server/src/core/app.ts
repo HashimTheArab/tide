@@ -12,6 +12,7 @@ import {
   UUID,
   assetContentType,
   baseKey,
+  clientIdOf,
   contentKey,
   decodeBaseRecord,
   decodeNoUpdate,
@@ -22,9 +23,9 @@ import {
   rolloutSide,
 } from "@tide-ota/protocol";
 
-import type { AnalyticsSink, RolloutSide } from "./analytics.ts";
+import type { AnalyticsSink, DataPoint, RolloutSide } from "./analytics.ts";
 import type { Store, StoredObject } from "./store.ts";
-import { manifestPoint } from "./analytics.ts";
+import { bundlePoint, deviceCheckPoint, installTokens, manifestPoint } from "./analytics.ts";
 import { abortable, discard, readBounded } from "./store.ts";
 
 // Only a 200 may be cached: a missing object can be uploaded later, and an outage must not stick.
@@ -52,6 +53,8 @@ export interface AppOptions {
   readonly patchDeadline?: () => AbortSignal;
   /** Receives a data point per `/manifest` request that reaches the reply decision. */
   readonly analytics?: AnalyticsSink | undefined;
+  /** Receives the devices dataset's points, keyed by install tokens made with `key`; unset records none. */
+  readonly devices?: { readonly key: string; readonly sink: AnalyticsSink } | undefined;
 }
 
 /** Returns the Tide HTTP app; it uses only web-standard APIs, so every runtime serves the same app. */
@@ -67,6 +70,18 @@ export function createApp(store: Store, options: AppOptions = {}): Hono {
   if (appId !== undefined && !HEADER_VALUE.test(appId)) {
     throw new Error("app ID must be printable ASCII without edge whitespace");
   }
+  const { devices } = options;
+  const tokens = devices === undefined ? undefined : installTokens(devices.key);
+  /** Records the devices point `point` makes for a request's `EAS-Client-ID`; nothing without a usable one. */
+  const recordDevice = async (header: string | undefined, point: (token: string) => DataPoint) => {
+    const id = clientIdOf(header);
+    if (devices === undefined || tokens === undefined || id === undefined) return;
+    try {
+      record(devices.sink, point(await tokens(id)));
+    } catch (e) {
+      sinkFailed(e);
+    }
+  };
   const app = new Hono();
   app.get("/hc", (c) => c.text("ok"));
 
@@ -169,15 +184,9 @@ export function createApp(store: Store, options: AppOptions = {}): Hono {
     }
     // Like every other 4xx, these record no analytics point.
     if (refusal !== undefined) return c.text(refusal.text, refusal.status, NO_STORE);
-    try {
-      const written: unknown = analytics(
-        manifestPoint(reply?.kind ?? "503", side, platform, channel, runtime, header),
-      );
-      // An async sink still type-checks; its rejection is logged, never awaited.
-      Promise.resolve(written).catch(sinkFailed);
-    } catch (e) {
-      sinkFailed(e);
-    }
+    const point = manifestPoint(reply?.kind ?? "503", side, platform, channel, runtime, header);
+    record(analytics, point);
+    await recordDevice(header("eas-client-id"), (token) => deviceCheckPoint(token, point));
     if (reply === undefined) return c.text("storage unavailable\n", 503, NO_STORE);
     const headers: Record<string, string> = {
       "content-type": `multipart/mixed; boundary=${reply.boundary}`,
@@ -323,6 +332,12 @@ export function createApp(store: Store, options: AppOptions = {}): Hono {
       return c.text("not found\n", 404, NO_STORE);
     }
     const patch = await lookup;
+    if (c.req.method === "GET") {
+      const sent = (patch ?? object).size;
+      await recordDevice(c.req.header("eas-client-id"), (token) =>
+        bundlePoint(token, hex, patch !== undefined, sent, object.size),
+      );
+    }
     if (request === undefined || patch === undefined) {
       return send(c, object, 200, {
         "content-type": assetContentType("bundle"),
@@ -365,6 +380,17 @@ export function createApp(store: Store, options: AppOptions = {}): Hono {
 interface PatchRequest {
   readonly current: string; // Lowercase UUIDs.
   readonly requested: string;
+}
+
+/** Writes `point` to `sink` without waiting; a throw or rejection is logged. */
+function record(sink: AnalyticsSink, point: DataPoint): void {
+  try {
+    const written: unknown = sink(point);
+    // An async sink still type-checks; its rejection is logged, never awaited.
+    Promise.resolve(written).catch(sinkFailed);
+  } catch (e) {
+    sinkFailed(e);
+  }
 }
 
 /** Logs a failed analytics write by error name only: the point holds client values. */

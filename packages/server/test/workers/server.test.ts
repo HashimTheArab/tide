@@ -1,9 +1,9 @@
 import { SELF, env } from "cloudflare:test";
-import { describe, expect, onTestFinished, vi } from "vitest";
+import { describe, expect, inject, onTestFinished, vi } from "vitest";
 
-import type { ManifestPoint } from "../../src/core/analytics.ts";
+import type { DataPoint } from "../../src/core/analytics.ts";
 import type { Harness } from "../shared/server-cases.ts";
-import { analyticsCases, faultySink } from "../shared/analytics-cases.ts";
+import { analyticsCases, deviceCases, faultySink } from "../shared/analytics-cases.ts";
 import { bundleCases, manifestCases, serverCases } from "../shared/server-cases.ts";
 
 const harness: Harness = {
@@ -42,7 +42,21 @@ describe("/manifest analytics through the local Analytics Engine binding", () =>
         spy.mockRestore();
       });
       if (fault !== undefined) spy.mockImplementation(faultySink(fault));
-      return () => spy.mock.calls.map(([point]) => point as ManifestPoint);
+      return () => spy.mock.calls.map(([point]) => point as DataPoint);
+    },
+  });
+});
+describe("the devices dataset through the local Analytics Engine binding", () => {
+  deviceCases({
+    ...harness,
+    deviceKey: inject("deviceKey"),
+    captureDevices(fault) {
+      const spy = vi.spyOn(env.DEVICES, "writeDataPoint");
+      onTestFinished(() => {
+        spy.mockRestore();
+      });
+      if (fault !== undefined) spy.mockImplementation(faultySink(fault));
+      return () => spy.mock.calls.map(([point]) => point as DataPoint);
     },
   });
 });

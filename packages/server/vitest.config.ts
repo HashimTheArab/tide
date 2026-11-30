@@ -7,6 +7,8 @@ const dir = new URL("../protocol/test/fixtures/", import.meta.url);
 const fixtures = Object.fromEntries(
   readdirSync(dir).map((name) => [name, [...readFileSync(new URL(name, dir))]]),
 );
+// Both projects record the devices dataset under this key.
+const TIDE_DEVICE_KEY = "tide-test-device-key-0123456789abcdef";
 // Each project starts its own fake S3 and receives its endpoint.
 const globalSetup = ["test/fakes/s3-global.ts"];
 
@@ -18,7 +20,7 @@ export default defineConfig({
         test: {
           name: "node",
           include: ["test/node/**/*.test.ts"],
-          provide: { fixtures },
+          provide: { fixtures, deviceKey: TIDE_DEVICE_KEY },
           globalSetup,
         },
       },
@@ -26,13 +28,13 @@ export default defineConfig({
         plugins: [
           cloudflareTest({
             wrangler: { configPath: "./wrangler.jsonc" },
-            miniflare: { bindings: { TIDE_APP_ID: "tide-test" } },
+            miniflare: { bindings: { TIDE_APP_ID: "tide-test", TIDE_DEVICE_KEY } },
           }),
         ],
         test: {
           name: "workers",
           include: ["test/workers/**/*.test.ts"],
-          provide: { fixtures },
+          provide: { fixtures, deviceKey: TIDE_DEVICE_KEY },
           globalSetup,
         },
       },
