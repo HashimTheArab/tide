@@ -9,7 +9,7 @@ import {
 } from "@tide-ota/protocol";
 
 import type { Env, Writer } from "./keys.ts";
-import type { Note, NoteText } from "./publish-record.ts";
+import type { NoteText } from "./publish-record.ts";
 import type { Plan, PublishOptions } from "./publish.ts";
 import { isKey } from "./bucket.ts";
 import { openWriter } from "./keys.ts";
@@ -20,7 +20,6 @@ import {
   encodeNote,
   noteKey,
   noteText,
-  platformOf,
   platformsOf,
   recordKey,
 } from "./publish-record.ts";
@@ -82,7 +81,7 @@ export async function rollback(
           "--to rolls each update back on its own pointer: it takes no --channel, --runtime-version or --platform",
         );
       }
-      return { json, prepare: republishing(updateIds(to), { kind: "rollback", ...text }) };
+      return { json, prepare: republishing(updateIds(to), text) };
     }
     if (embedded !== true) throw new PublishError(`give --embedded or --to; ${ROLLBACK_USAGE}`);
     if (channel === undefined || runtime === undefined) {
@@ -125,8 +124,8 @@ export async function republish(
     // Refuses a bad channel or runtime before the writer opens.
     if (channel !== undefined) replyKey(channel, "1", "ios");
     if (runtime !== undefined) replyKey("main", runtime, "ios");
-    const note = { kind: "republish", ...noteText(values) } as const;
-    return { json, prepare: republishing(updateIds(positionals), note, channel, runtime) };
+    const text = noteText(values);
+    return { json, prepare: republishing(updateIds(positionals), text, channel, runtime) };
   });
 }
 
@@ -175,18 +174,10 @@ function rollingBack(keys: readonly string[], text: NoteText): Prepare {
         buildRollBackToEmbedded({ commitTime }),
       );
       const time = commitTime.toISOString();
-      const [, channel = "", runtimeVersion = "", platform] = key.split("/");
-      const note = {
-        kind: "rollback",
-        channel,
-        runtimeVersion,
-        platform: platformOf(platform ?? ""),
-        time,
-      } as const;
       // No update ID names it, so the note is filed under a fresh one.
       records.push([
         noteKey(randomUUID()),
-        encodeNote({ ...note, updateId: null, source: null, ...text }),
+        encodeNote(text, { pointer: key, commitTime: time }),
       ] as const);
       pointers.push({
         key,
@@ -205,7 +196,7 @@ function rollingBack(keys: readonly string[], text: NoteText): Prepare {
  */
 function republishing(
   ids: readonly string[],
-  note: Pick<Note, "kind"> & NoteText,
+  text: NoteText,
   channel?: string,
   runtime?: string,
 ): Prepare {
@@ -253,10 +244,7 @@ function republishing(
         { ...draft, channel: target },
         createdAt,
         { key, previous },
-        {
-          ...note,
-          source: record.updateId,
-        },
+        text,
       );
       records.push(...c.records);
       pointers.push(c.pointer);

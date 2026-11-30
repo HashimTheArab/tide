@@ -64,7 +64,6 @@ interface RecordedAsset {
 }
 
 export const RECORD_PREFIX = "updates/";
-
 export const BASE_PREFIX = "bases/";
 const VERSION = 1;
 const KEY = /^[A-Za-z0-9_-]{1,64}$/;
@@ -236,37 +235,19 @@ export async function readBaseRecord(
   return record;
 }
 
-/** What `notes/<id>.json` holds: one pointer write's display facts, written beside it and never read by a server. */
-export interface Note {
-  readonly kind: "publish" | "republish" | "rollback";
-  readonly channel: string;
-  readonly runtimeVersion: string;
-  readonly platform: Platform;
-  readonly time: string; // The update's createdAt, or a rollback's commitTime.
-  readonly updateId: string | null; // Null for a rollback to the embedded update.
-  readonly source: string | null; // The update a republish or `rollback --to` copies.
+/** `--message` and `--commit`, each null when not given. */
+export interface NoteText {
   readonly message: string | null;
   readonly commit: string | null;
 }
 
-/** `--message` and `--commit` as a write command takes them. */
-export type NoteText = Pick<Note, "message" | "commit">;
-
 export const NOTE_USAGE = "[--message <text>] [--commit <sha>]";
-const NOTE_KINDS: readonly string[] = ["publish", "republish", "rollback"];
 const MAX_MESSAGE = 1024;
 const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 
 export const noteKey = (id: string) => `notes/${id}.json`;
 
-/** The pointer a record or note names. */
-export const target = (r: Pick<Note, "channel" | "runtimeVersion" | "platform">) => ({
-  channel: r.channel,
-  runtimeVersion: r.runtimeVersion,
-  platform: r.platform,
-});
-
-/** Returns `--message` and `--commit`, refusing a value `encodeNote` would. */
+/** Returns `--message` and `--commit`, refusing a message with a control character or a commit not a full SHA. */
 export function noteText(values: {
   message?: string | undefined;
   commit?: string | undefined;
@@ -284,8 +265,8 @@ export function noteText(values: {
 }
 
 /** True for 1 to 1,024 code points with no control character but tab and newline, which could rewrite a terminal. */
-function messageOk(m: unknown): boolean {
-  if (typeof m !== "string" || m === "") return false;
+function messageOk(m: string): boolean {
+  if (m === "") return false;
   let length = 0;
   for (const c of m) {
     const n = c.codePointAt(0) ?? 0;
@@ -295,68 +276,13 @@ function messageOk(m: unknown): boolean {
   return true;
 }
 
-/** Returns the note bytes: one JSON object, keys in a fixed order, no trailing newline. */
-export function encodeNote(note: Note): Uint8Array<ArrayBuffer> {
-  const n = note;
-  const fail = (field: string, rule: string) => new ProtocolError(`note.${field}`, rule);
-  if (!NOTE_KINDS.includes(n.kind)) throw fail("kind", "must be publish, republish or rollback");
-  for (const field of ["channel", "runtimeVersion", "platform"] as const) {
-    if (typeof n[field] !== "string") throw fail(field, "must be a string");
-  }
-  replyKey(n.channel, n.runtimeVersion, n.platform);
-  if (!isTime(n.time)) throw fail("time", "must be an ISO 8601 UTC time with milliseconds");
-  for (const field of ["updateId", "source"] as const) {
-    const id = n[field];
-    if (id !== null && (typeof id !== "string" || !isKey(noteKey(id)))) {
-      throw fail(field, "must be null or a lowercase UUID");
-    }
-  }
-  // Only a rollback to the embedded update has no update, and every copy has a source.
-  if ((n.updateId === null) !== (n.kind === "rollback" && n.source === null)) {
-    throw fail("updateId", "is null exactly for a rollback to the embedded update");
-  }
-  if (
-    (n.source === null) !==
-    (n.kind !== "republish" && (n.kind === "publish" || n.updateId === null))
-  ) {
-    throw fail("source", "names the update a republish or rollback copies, and only that");
-  }
-  if (n.message !== null && !messageOk(n.message)) throw fail("message", "is not a usable message");
-  if (n.commit !== null && (typeof n.commit !== "string" || !COMMIT.test(n.commit))) {
-    throw fail("commit", "must be null or a full lowercase hex commit SHA");
-  }
-  const { kind, channel, runtimeVersion, platform, time, updateId, source, message, commit } = n;
-  return new Uint8Array(
-    encoder.encode(
-      JSON.stringify({
-        version: VERSION,
-        kind,
-        channel,
-        runtimeVersion,
-        platform,
-        time,
-        updateId,
-        source,
-        message,
-        commit,
-      }),
-    ),
-  );
-}
-
-/** Returns the note `bytes` hold; anything `encodeNote` would not have written is refused. */
-export function decodeNote(bytes: Uint8Array): Note {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(utf8.decode(bytes));
-  } catch {
-    throw new ProtocolError("note", "is not UTF-8 JSON");
-  }
-  if (!isObject(parsed)) throw new ProtocolError("note", "must be a JSON object");
-  if (parsed.version !== VERSION) throw new ProtocolError("note.version", "is not supported");
-  const { version: _, ...note } = parsed as unknown as Note & { version: number };
-  if (!sameBytes(encodeNote(note), bytes)) {
-    throw new ProtocolError("note", "is not in the form tide writes");
-  }
-  return note;
+/**
+ * Returns the bytes of a note. A rollback to the embedded update has no update ID, so its note also names the
+ * pointer it wrote and its commitTime.
+ */
+export function encodeNote(
+  text: NoteText,
+  rollback?: { readonly pointer: string; readonly commitTime: string },
+): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(encoder.encode(JSON.stringify({ version: VERSION, ...text, ...rollback })));
 }

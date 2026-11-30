@@ -519,24 +519,11 @@ changes; a new URL shape needs a new `version`. `contentType` follows from `file
 always `.bundle`.
 
 **Notes.** Every pointer write that serves a new reply also writes a note, put-if-absent before the pointer, like a
-release record: `notes/<updateId>.json`, or for `rollback --embedded`, which has no update ID, `notes/<fresh UUID>.json`.
-No server reads a note and nothing checks one against the reply; they exist for the dashboard. One JSON object, keys
-in this order, no trailing newline; decode refuses anything encode would not write byte for byte:
-
-```json
-{"version":1,"kind":"rollback","channel":"main","runtimeVersion":"1.0.0","platform":"ios","time":"<ISO ms Z>","updateId":"<uuid>","source":"<uuid>","message":"Back to the build before the crash","commit":"<40 or 64 hex>"}
-```
-
-- `kind` is `publish`, `republish` or `rollback`. `updateId` is the new update, `null` only for a rollback to the
-  embedded update. `source` is the update a republish or `rollback --to` copies, `null` otherwise. `time` is the
-  update's `createdAt` or the rollback's `commitTime`.
-- `message` and `commit` are `--message` (1 to 1024 characters, no control character but tab and newline) and
-  `--commit` (a full lowercase hex SHA) on `publish`, `republish` and `rollback`, else `null`. A writer that cannot
-  meet those rules refuses before any write.
-- The bucket's public domain serves every object, notes included, to anyone who knows an update ID, and every
-  `/manifest` reply names one. Pass a message only if it may be public.
-- A writer that fails after its notes are written leaves them naming a write that never served; the rerun writes its
-  own. Older CLIs neither read nor list `notes/`, so they keep working beside a newer one.
+release record: `notes/<updateId>.json`, `{"version":1,"message":…,"commit":…}` with `--message` (1 to 1024
+characters, no control character but tab and newline) and `--commit` (a full lowercase hex SHA), or `null` for each.
+`rollback --embedded` makes no update, so its note is under a fresh UUID and adds `"pointer"` (the reply key) and
+`"commitTime"`. No server reads a note. The bucket's public domain serves notes like every object, so pass a message
+only if it may be public. Older CLIs neither read nor list `notes/`.
 
 **Rollback and republish.** Both take the identity from the build pins alone (Keys), read no app config, need no
 `TIDE_SERVER_URL` or `TIDE_ASSET_URL`, and share publish's exit codes, clock and certificate checks, runtime check,

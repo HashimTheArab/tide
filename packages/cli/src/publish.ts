@@ -23,7 +23,7 @@ import type { Env, StoredNoUpdate, Writer } from "./keys.ts";
 import type { PointerState } from "./pointer.ts";
 import type { ExportedPlatform } from "./publish-export.ts";
 import type { PatchBase } from "./publish-patch.ts";
-import type { Note, NoteText, Platform, ReleaseRecord } from "./publish-record.ts";
+import type { NoteText, Platform, ReleaseRecord } from "./publish-record.ts";
 import { BucketError } from "./bucket.ts";
 import { jsonDocument } from "./json.ts";
 import { KeyError, openWriter, sameBytes } from "./keys.ts";
@@ -48,7 +48,6 @@ import {
   launchUrl,
   noteKey,
   noteText,
-  target,
   readBaseRecord,
   readReleaseRecord,
   recordKey,
@@ -234,8 +233,7 @@ async function prepare(
       }
       earlier = await earlierOf(writer.identity, t.key, t.previous);
     }
-    const note = { kind: "publish", source: null, ...text } as const;
-    const c = await compose(writer, draft, createdAtFloor(local, t.previous), t, note);
+    const c = await compose(writer, draft, createdAtFloor(local, t.previous), t, text);
     records.push(...c.records);
     if (percent === undefined) {
       writes.push(c.pointer);
@@ -521,7 +519,7 @@ export async function compose(
   draft: DraftRecord,
   createdAtMs: number,
   { key, previous }: { readonly key: string; readonly previous: PointerState },
-  note: Pick<Note, "kind" | "source"> & NoteText,
+  text: NoteText,
 ): Promise<{ records: Plan["records"]; manifest: Rollout["new"]; pointer: PointerWrite }> {
   const updateId = randomUUID();
   const date = new Date(createdAtMs);
@@ -565,7 +563,7 @@ export async function compose(
     records: [
       [recordKey(updateId), encodeRecord({ ...draft, updateId, createdAt })],
       [baseKey(updateId), base],
-      [noteKey(updateId), encodeNote({ ...target(draft), time: createdAt, updateId, ...note })],
+      [noteKey(updateId), encodeNote(text)],
     ],
     manifest: stored,
     pointer: {

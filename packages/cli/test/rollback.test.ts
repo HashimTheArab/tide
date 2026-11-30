@@ -13,7 +13,7 @@ import {
 import type { Manifest } from "./publish-fixture.ts";
 import { runEntry } from "../../server/test/node/entry.ts";
 import { diskBucket } from "../src/disk.ts";
-import { decodeNote, decodeRecord, noteKey, recordKey } from "../src/publish-record.ts";
+import { decodeRecord, noteKey, recordKey } from "../src/publish-record.ts";
 import { republish, rollback } from "../src/publish-rollback.ts";
 import { publish } from "../src/publish.ts";
 import { run, tempRoot, utf8 } from "./helpers.ts";
@@ -208,18 +208,8 @@ describe.each(Object.keys(STORES) as (keyof typeof STORES)[])("on %s", (kind) =>
     expect(stored.kind).toBe("rollBackToEmbedded");
     // No update ID names a rollback to the embedded update, so its one note is under a fresh ID.
     const notes = [...store.objects()].filter(([k]) => k.startsWith("notes/"));
-    expect(notes.map(([, bytes]) => decodeNote(bytes))).toEqual([
-      {
-        kind: "rollback",
-        channel: "main",
-        runtimeVersion: "1.0.0",
-        platform: "ios",
-        time: commitTime,
-        updateId: null,
-        source: null,
-        message: "Crash on launch",
-        commit: null,
-      },
+    expect(notes.map(([, bytes]) => new TextDecoder().decode(bytes))).toEqual([
+      `{"version":1,"message":"Crash on launch","commit":null,"pointer":"${IOS}","commitTime":"${commitTime}"}`,
     ]);
     const server = await serve(store);
     // The client still runs the update the rollback replaces.
@@ -274,17 +264,9 @@ describe.each(Object.keys(STORES) as (keyof typeof STORES)[])("on %s", (kind) =>
         noteKey(manifest.id),
         BETA,
       ]);
-    expect(decodeNote(store.objects().get(noteKey(manifest.id))!)).toEqual({
-      kind: "republish",
-      channel: "beta",
-      runtimeVersion: "1.0.0",
-      platform: "ios",
-      time: manifest.createdAt,
-      updateId: manifest.id,
-      source: a.id,
-      message: null,
-      commit: null,
-    });
+    expect(new TextDecoder().decode(store.objects().get(noteKey(manifest.id)))).toBe(
+      '{"version":1,"message":null,"commit":null}',
+    );
 
     const server = await serve(store);
     const served = await servedManifest(await server.manifest("beta", "ios"), store, BETA);
@@ -315,13 +297,9 @@ describe.each(Object.keys(STORES) as (keyof typeof STORES)[])("on %s", (kind) =>
         IOS,
       ]);
     }
-    expect(decodeNote(store.objects().get(noteKey(manifest.id))!)).toMatchObject({
-      kind: "rollback",
-      updateId: manifest.id,
-      source: a.id,
-      message: "Back to A",
-      commit: "b".repeat(64),
-    });
+    expect(new TextDecoder().decode(store.objects().get(noteKey(manifest.id)))).toBe(
+      `{"version":1,"message":"Back to A","commit":"${"b".repeat(64)}"}`,
+    );
     expect(result.out).toEqual([`${IOS} ${manifest.id} ${manifest.createdAt}`]);
     expect([a.id, b.id]).not.toContain(manifest.id);
     expect(code(manifest)).toEqual(code(a));

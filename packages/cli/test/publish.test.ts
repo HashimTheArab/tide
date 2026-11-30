@@ -5,7 +5,6 @@ import { describe, expect, test } from "vitest";
 
 import {
   NO_UPDATE_KEY,
-  ProtocolError,
   baseKey,
   certificatePublicKey,
   decodeBaseRecord,
@@ -18,7 +17,6 @@ import {
   verifyExpoSignature,
 } from "@tide-ota/protocol";
 
-import type { Note } from "../src/publish-record.ts";
 import type { Objects } from "./publish-fixture.ts";
 import { FAKE_S3 } from "../../server/test/fakes/s3.ts";
 import { runEntry } from "../../server/test/node/entry.ts";
@@ -27,8 +25,6 @@ import {
   assetUrl,
   decodeRecord,
   encodeRecord,
-  decodeNote,
-  encodeNote,
   launchUrl,
   noteKey,
   recordKey,
@@ -294,37 +290,6 @@ describe("publish to disk", () => {
       err: [`tide: ${message}`],
     });
     expect(tree(root)).toEqual(before);
-  });
-
-  test("a note decodes only from the bytes encodeNote writes, and its IDs match its kind", () => {
-    const UNKNOWN_UPDATE = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
-    const note: Note = {
-      kind: "publish",
-      channel: "main",
-      runtimeVersion: "1.0.0",
-      platform: "ios",
-      time: "2026-11-30T12:00:00.000Z",
-      updateId: UNKNOWN_UPDATE,
-      source: null,
-      message: "é".repeat(1024),
-      commit: null,
-    };
-    const bytes = encodeNote(note);
-    expect(decodeNote(bytes)).toEqual(note);
-    const text = new TextDecoder().decode(bytes);
-    for (const changed of [text.replace(",", ", "), text.replace('"version":1', '"version":2')]) {
-      expect(() => decodeNote(utf8(changed))).toThrow(ProtocolError);
-    }
-    // A publish has no source, a republish needs one, and only a rollback to the embedded update has no update ID.
-    for (const wrong of [
-      { ...note, source: UNKNOWN_UPDATE },
-      { ...note, kind: "republish" },
-      { ...note, updateId: null },
-      { ...note, kind: "rollback", updateId: null, source: UNKNOWN_UPDATE },
-    ] as const) {
-      expect(() => encodeNote(wrong)).toThrow(ProtocolError);
-    }
-    expect(() => encodeNote({ ...note, kind: "rollback", updateId: null })).not.toThrow();
   });
 
   describe("asset key identity", () => {
