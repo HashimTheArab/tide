@@ -20,10 +20,14 @@ workerd in Tide's gate:
   bindings and vars.
 - `wrangler.jsonc` has a top-level `name`, `main` and `compatibility_date`, and one block per environment under
   `env`. Wrangler does not inherit bindings or vars into a named environment, so `staging` and `production` each
-  declare `name`, `vars.TIDE_APP_ID`, the R2 binding `BUCKET` and the Analytics Engine binding `ANALYTICS`.
+  declare `name`, `vars.TIDE_APP_ID`, the R2 binding `BUCKET` and the Analytics Engine bindings `ANALYTICS` and
+  `DEVICES`.
   Every deploy passes `--env`: without it the Worker has no bindings, and `/manifest` answers 503.
 - `TIDE_APP_ID`, when not empty, makes the Worker refuse a request whose `expo-app-id` differs; leave it empty to
   accept any.
+- `TIDE_DEVICE_KEY`, a secret, turns on per-install counts in `DEVICES` (`design.md`, Devices dataset). Set it once
+  per environment without ever showing it: `openssl rand -base64 32 | wrangler secret put TIDE_DEVICE_KEY --env <name>`.
+  Keep no copy; a new key only makes the day it changes count installs twice.
 
 ## Accounts and domains
 
@@ -433,7 +437,8 @@ configuration or credential: pass them at run time, from the orchestrator's secr
 - On `SIGTERM` or `SIGINT` it stops accepting connections, lets in-flight replies finish and exits 0. A client that
   stalls is cut off when the orchestrator's grace period ends.
 - It records no analytics unless `TIDE_ANALYTICS=stdout`, which writes JSON lines among its log lines (`design.md`,
-  Observability); `tide stats` does not read them.
+  Observability); `tide stats` does not read them. It counts no unique installs: they need Analytics Engine (`design.md`,
+  Devices dataset).
 - `TIDE_SERVER_URL` is the container's public origin. `TIDE_ASSET_URL` is the bucket's public domain (S3) or, on
   disk, a static origin such as `https://assets.example.com` where `https://assets.example.com/assets/<hex>` serves
   `TIDE_DISK_DIR/assets/<hex>` with each object's type. Tide adds `/assets/` itself, as in step 4 of Setting up an

@@ -10,7 +10,10 @@
       "name": "tide-example-staging",
       "vars": { "TIDE_APP_ID": "example-app-staging" },
       "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "tide-example-staging" }],
-      "analytics_engine_datasets": [{ "binding": "ANALYTICS", "dataset": "tide_example_staging" }],
+      "analytics_engine_datasets": [
+        { "binding": "ANALYTICS", "dataset": "tide_example_staging" },
+        { "binding": "DEVICES", "dataset": "tide_example_staging_devices" },
+      ],
     },
     "production": {
       "name": "tide-example-production",
@@ -18,6 +21,7 @@
       "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "tide-example-production" }],
       "analytics_engine_datasets": [
         { "binding": "ANALYTICS", "dataset": "tide_example_production" },
+        { "binding": "DEVICES", "dataset": "tide_example_production_devices" },
       ],
     },
   },

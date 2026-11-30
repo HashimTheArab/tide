@@ -20,7 +20,22 @@ function r2Store(bucket: Pick<R2Bucket, "get">): Store {
   };
 }
 
+/** The devices dataset, when `TIDE_DEVICE_KEY` is set; the key without the binding fails at startup, not per request. */
+function devicesFromEnv() {
+  // A deployment may predate both, so neither is assumed.
+  const { DEVICES, TIDE_DEVICE_KEY = "" } = env as Partial<Cloudflare.Env> & {
+    TIDE_DEVICE_KEY?: string;
+  };
+  if (TIDE_DEVICE_KEY === "") return undefined;
+  if (DEVICES === undefined) throw new Error("TIDE_DEVICE_KEY needs the DEVICES binding");
+  return {
+    key: TIDE_DEVICE_KEY,
+    sink: (point: AnalyticsEngineDataPoint) => DEVICES.writeDataPoint(point),
+  };
+}
+
 export default createApp(r2Store(env.BUCKET), {
   appId: env.TIDE_APP_ID,
   analytics: (point) => env.ANALYTICS.writeDataPoint(point),
+  devices: devicesFromEnv(),
 });

@@ -4,12 +4,13 @@ import { UUID } from "@tide-ota/protocol";
 /** Stock clients list at most this many recently failed updates. */
 const MAX_FAILED_IDS = 5;
 const QUOTED_UUID = new RegExp(`^"(${UUID.source.slice(1, -1)})"$`, "i");
+const encoder = new TextEncoder();
 
 /**
- * One `/manifest` request as a Workers Analytics Engine data point; the layout is in `docs/design.md`, Observability.
- * Every value is bounded, so a point stays far inside Analytics Engine's limits whatever the client sends.
+ * One Workers Analytics Engine data point; the layouts are in `docs/design.md`, Observability. Every value is bounded,
+ * so a point stays far inside Analytics Engine's limits whatever the client sends.
  */
-export interface ManifestPoint {
+export interface DataPoint {
   indexes: [string];
   blobs: string[];
   doubles: number[];
@@ -18,8 +19,8 @@ export interface ManifestPoint {
 /** The rollout side a request was assigned; `none` when the pointer holds no rollout or the reply is a 503. */
 export type RolloutSide = "new" | "earlier" | "none";
 
-/** Receives one point per `/manifest` request that reaches the reply decision; it is never awaited. */
-export type AnalyticsSink = (point: ManifestPoint) => void;
+/** Receives each point as it is recorded; it is never awaited. */
+export type AnalyticsSink = (point: DataPoint) => void;
 
 /** `channel` and `runtime` must already match the reply key grammar; every other value is read raw from `header`. */
 export function manifestPoint(
@@ -29,7 +30,7 @@ export function manifestPoint(
   channel: string,
   runtime: string,
   header: (name: string) => string | undefined,
-): ManifestPoint {
+): DataPoint {
   return {
     indexes: [channel],
     blobs: [
@@ -64,4 +65,51 @@ function failedUpdateIds(value: string | undefined): string {
     if (ids.length === MAX_FAILED_IDS) break;
   }
   return ids.join(",");
+}
+
+/** The shortest `TIDE_DEVICE_KEY`: 32 characters, as 24 random bytes in base64 are. */
+const MIN_DEVICE_KEY = 32;
+
+/**
+ * Returns a function giving a lowercase client ID's install token for today (UTC): 16 hex digits of
+ * HMAC-SHA256(HMAC-SHA256(`secret`, date), client ID). Without `secret` no one can link a token to a client ID, and
+ * tokens of one install on two days are unrelated.
+ */
+export function installTokens(secret: string): (clientId: string) => Promise<string> {
+  if (secret.length < MIN_DEVICE_KEY) {
+    throw new Error(`TIDE_DEVICE_KEY must be at least ${MIN_DEVICE_KEY} characters`);
+  }
+  const hmac = (key: CryptoKey, data: string) =>
+    crypto.subtle.sign("HMAC", key, encoder.encode(data));
+  const importKey = (raw: ArrayBuffer | Uint8Array<ArrayBuffer>) =>
+    crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const root = importKey(new Uint8Array(encoder.encode(secret)));
+  let day: { readonly date: string; readonly key: Promise<CryptoKey> } | undefined;
+  return async (clientId) => {
+    const date = new Date().toISOString().slice(0, 10);
+    if (day?.date !== date)
+      day = { date, key: root.then(async (k) => importKey(await hmac(k, date))) };
+    const mac = new Uint8Array(await hmac(await day.key, clientId), 0, 8);
+    return Array.from(mac, (b) => b.toString(16).padStart(2, "0")).join("");
+  };
+}
+
+/** The devices dataset's point for a `/manifest` check: its `point`, under `token`, with the channel last. */
+export function deviceCheckPoint(token: string, point: DataPoint): DataPoint {
+  return { indexes: [token], blobs: [...point.blobs, point.indexes[0]], doubles: point.doubles };
+}
+
+/** The devices dataset's point for a `/bundles` GET answered with the full bundle or a patch. */
+export function bundlePoint(
+  token: string,
+  hex: string,
+  patch: boolean,
+  sent: number,
+  bundleSize: number,
+): DataPoint {
+  return {
+    indexes: [token],
+    blobs: ["bundle", hex, patch ? "patch" : "full"],
+    doubles: [sent, bundleSize],
+  };
 }

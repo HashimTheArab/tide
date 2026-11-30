@@ -4,6 +4,7 @@ declare module "vitest" {
   export interface ProvidedContext {
     fixtures: Record<string, number[]>; // Every file in packages/protocol/test/fixtures, as bytes.
     fakeS3Endpoint: string; // This project's fake S3.
+    deviceKey: string; // The TIDE_DEVICE_KEY every app under test records the devices dataset with.
   }
 }
 

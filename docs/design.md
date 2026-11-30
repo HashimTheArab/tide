@@ -902,7 +902,7 @@ reply key grammar (at most 64 ASCII characters). An update ID is kept only when 
 a repeated header arrives joined and is dropped. The failed IDs are read as a list of quoted strings: members that
 are quoted UUIDs are kept, lowercased and in order, up to 5 (a stock client sends at most 5); any other member is
 dropped. `expo-fatal-error` holds the client's error message, which may contain user data, so only its presence is
-recorded. The client ID is never recorded. A point is therefore at most 64 bytes of index and 352 bytes of blobs (an
+recorded. The client ID is never recorded (Devices dataset). A point is therefore at most 64 bytes of index and 352 bytes of blobs (an
 earlier-side rollback on Android: 18 + 7 + 64 + 36 + 36 + 184 + 7), well inside Analytics Engine's limits (96-byte
 index, 16 KB of blobs).
 
@@ -925,6 +925,42 @@ table; only `schema` and `time` are added, since Analytics Engine stamps its own
 JSON output. Nothing is sampled, but a line is never waited for: one whose reader has closed is lost, and while a stalled
 reader has filled Node's 64 KiB stdout buffer new points are dropped until it drains, so at most that and one line is
 held. Lines still buffered at exit are lost, and the last one can be cut.
+
+### Devices dataset
+
+A check counts requests, not phones. With the secret `TIDE_DEVICE_KEY` set (at least 32 characters, from a random
+source) and the `DEVICES` binding (dataset `tide_devices`), the Worker also writes one point per request from an
+install, keyed by an install token, so a reader can count unique installs. Workers only: Node has no store a query can
+read, and its stdout lines hold no tokens. A key without the binding fails at startup; neither alone records anything.
+
+**Install token.** For a request whose `EAS-Client-ID` is exactly one UUID (stock clients send a random per-install
+UUID on manifest and asset requests), `index1` is the first 8 bytes, in hex, of
+`HMAC-SHA256(HMAC-SHA256(key, "<UTC date YYYY-MM-DD>"), <lowercased client ID>)`. A request without one writes no point,
+nor does one whose ID starts `00000000-0000-4000-8000-`, as every ID `tide probe` sends does, so probes are never
+counted as installs.
+
+- One install has one token per UTC day, and two installs collide with odds of about n²/2^65, so distinct tokens in
+  a day are that day's installs. Tokens of one install on two days are unrelated, so installs are counted per day
+  only, and no reader can follow one install from day to day.
+- Nothing stored names an install: linking a token to a client ID needs the key, which only the Worker holds
+  (Cloudflare never shows a secret again). Changing the key during a day counts that day's installs twice.
+- The token is the index because Analytics Engine samples per index value and keeps distinct counts of the index
+  exact; a token in a blob would be undercounted once points are sampled.
+
+**Points.** A `/manifest` request that writes a `tide_manifest` point writes the same blobs and double here, with the
+channel added as `blob8`. A `/bundles` GET answered 200 or 226 writes:
+
+| Field | Holds |
+| --- | --- |
+| `index1` | The install token |
+| `blob1` | `bundle` |
+| `blob2` | The bundle's 64 hex digits, from the path |
+| `blob3` | `full` (200) or `patch` (226) |
+| `double1` | Bytes sent: the bundle's size, or the patch's |
+| `double2` | The bundle's size |
+
+A HEAD, a 4xx or a 503 writes none. The token is computed before the reply is sent, and the point is then written as a
+`tide_manifest` point is: never awaited, a failure logged by error name only.
 
 ### `tide probe`
 

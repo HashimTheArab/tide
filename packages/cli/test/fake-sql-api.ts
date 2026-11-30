@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
-import type { ManifestPoint } from "../../server/src/core/analytics.ts";
+import type { DataPoint } from "../../server/src/core/analytics.ts";
 
 export const FAKE_ACCOUNT = "a".repeat(32);
 export const FAKE_TOKEN = "tide-fake-analytics-token";
@@ -27,7 +27,7 @@ export interface FakeSqlApi {
   /** The body of every request that passed the checks, in order. */
   readonly sql: readonly string[];
   /** Stores a point `hoursAgo`, standing for `interval` checks, in `dataset`. */
-  write(point: ManifestPoint, interval: number, hoursAgo?: number, dataset?: string): void;
+  write(point: DataPoint, interval: number, hoursAgo?: number, dataset?: string): void;
   /** Sends counts as JSON numbers instead of the strings ClickHouse's 64-bit integers are sent as. */
   numbers(): void;
   fault(fault: SqlFault): void;

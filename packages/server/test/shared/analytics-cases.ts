@@ -1,17 +1,18 @@
 import { beforeEach, expect, onTestFinished, test, vi } from "vitest";
 
-import { NO_UPDATE_KEY, replyKey } from "@tide-ota/protocol";
+import { NO_UPDATE_KEY, baseKey, replyKey } from "@tide-ota/protocol";
 
-import type { ManifestPoint } from "../../src/core/analytics.ts";
+import type { DataPoint } from "../../src/core/analytics.ts";
 import type { Harness } from "./server-cases.ts";
 import { CLIENT_HIGH, CLIENT_LOW, fixture } from "./fixtures.ts";
+import { baseRecord, pair } from "./server-cases.ts";
 
 export type Fault = "throw" | "reject" | "hang";
 
 /** One runtime's app with an analytics sink the test observes. */
 export interface AnalyticsHarness extends Pick<Harness, "request" | "put" | "putFault"> {
   /** Returns the points written from now until the test ends; with `fault`, each write then fails that way. Once per test. */
-  capture(fault?: Fault): () => readonly ManifestPoint[];
+  capture(fault?: Fault): () => readonly DataPoint[];
 }
 
 /** Returns a write that throws, rejects, or returns a promise that never settles. */
@@ -36,7 +37,7 @@ const ID = (n: number) => `00000000-0000-4000-8000-${n.toString(16).padStart(12,
 const encoder = new TextEncoder();
 
 /** Asserts Workers Analytics Engine's per-point limits. */
-function expectWithinLimits(point: ManifestPoint) {
+function expectWithinLimits(point: DataPoint) {
   expect(point.indexes).toHaveLength(1);
   expect(encoder.encode(point.indexes[0]).length).toBeLessThanOrEqual(96);
   expect(point.blobs.length).toBeLessThanOrEqual(20);
@@ -338,6 +339,194 @@ export function analyticsCases(harness: AnalyticsHarness): void {
           ? []
           : [["analytics sink failed: Error"], ["analytics sink failed: Error"]],
       );
+    },
+  );
+}
+
+/** One runtime's app recording the devices dataset under `deviceKey`, with a sink the test observes. */
+export interface DeviceHarness extends Pick<Harness, "request" | "fetch" | "put"> {
+  readonly deviceKey: string;
+  /** Returns the devices points written from now until the test ends; with `fault`, each write then fails that way. */
+  captureDevices(fault?: Fault): () => readonly DataPoint[];
+}
+
+/** Returns the install token of `clientId` on `date` (UTC `YYYY-MM-DD`), computed apart from the server's code. */
+async function expectedToken(secret: string, date: string, clientId: string): Promise<string> {
+  const sign = async (key: Uint8Array<ArrayBuffer>, data: string) => {
+    const k = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, [
+      "sign",
+    ]);
+    return new Uint8Array(await crypto.subtle.sign("HMAC", k, encoder.encode(data)));
+  };
+  const mac = await sign(await sign(new Uint8Array(encoder.encode(secret)), date), clientId);
+  return Array.from(mac.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Registers the devices dataset tests every runtime must pass. */
+export function deviceCases(harness: DeviceHarness): void {
+  const MANIFEST = fixture("manifest.reply.json");
+  const today = () => new Date().toISOString().slice(0, 10);
+  /** Sends `send` and returns its devices points, with the tokens `clientIds` may have had around it. */
+  const capture = async (send: () => Promise<unknown>, clientIds: readonly string[] = []) => {
+    const points = harness.captureDevices();
+    const before = today();
+    await send();
+    const after = today();
+    // A request at midnight UTC may take either day's token.
+    const tokens = async (id: string) =>
+      new Set([
+        await expectedToken(harness.deviceKey, before, id),
+        await expectedToken(harness.deviceKey, after, id),
+      ]);
+    return { points: points(), tokens: await Promise.all(clientIds.map(tokens)) };
+  };
+  const manifest = (headers: Record<string, string> = {}) =>
+    harness.request("/manifest", {
+      accept: "multipart/mixed",
+      "expo-protocol-version": "1",
+      "expo-platform": "android",
+      "expo-runtime-version": RUNTIME,
+      "expo-channel-name": "dev-main",
+      ...headers,
+    });
+
+  beforeEach(async () => {
+    await harness.put(NO_UPDATE_KEY, fixture("no-update.reply.json"));
+    await harness.put(replyKey("dev-main", RUNTIME, "android"), MANIFEST);
+  });
+
+  test("a check records the manifest point under the install token, with the channel last", async () => {
+    const { points, tokens } = await capture(
+      () =>
+        manifest({
+          "eas-client-id": CLIENT_LOW.toUpperCase(),
+          "expo-current-update-id": EMBEDDED_ID,
+          "expo-recent-failed-update-ids": `"${ID(1)}"`,
+          "expo-fatal-error": "Error: secret user data",
+        }),
+      [CLIENT_LOW],
+    );
+    expect(points).toHaveLength(1);
+    const [point] = points;
+    expect(tokens[0]).toContain(point?.indexes[0]);
+    expect(point?.blobs).toEqual([
+      "manifest",
+      "android",
+      RUNTIME,
+      EMBEDDED_ID,
+      "",
+      ID(1),
+      "none",
+      "dev-main",
+    ]);
+    expect(point?.doubles).toEqual([1]);
+    expect(JSON.stringify(point)).not.toContain(CLIENT_LOW.slice(0, 8));
+  });
+
+  test("one install has one token a day, and two installs have two", async () => {
+    const { points, tokens } = await capture(async () => {
+      for (const id of [CLIENT_LOW, CLIENT_HIGH, CLIENT_LOW])
+        await manifest({ "eas-client-id": id });
+    }, [CLIENT_LOW, CLIENT_HIGH]);
+    const [low, high, again] = points.map((p) => p.indexes[0]);
+    expect(low).toBe(again);
+    expect(low).not.toBe(high);
+    expect(tokens[0]).toContain(low);
+    expect(tokens[1]).toContain(high);
+  });
+
+  test.each<[string, Record<string, string>]>([
+    ["no client ID", {}],
+    ["a malformed client ID", { "eas-client-id": "not-a-uuid" }],
+    ["a repeated client ID", { "eas-client-id": `${CLIENT_LOW}, ${CLIENT_HIGH}` }],
+    ["a probe's client ID", { "eas-client-id": ID(42).toUpperCase() }],
+  ])("a check with %s records no devices point", async (_, headers) => {
+    const { points } = await capture(() => manifest(headers));
+    expect(points).toEqual([]);
+  });
+
+  test("a refused check records no devices point", async () => {
+    const { points } = await capture(() =>
+      manifest({ "eas-client-id": CLIENT_LOW, "expo-protocol-version": "2" }),
+    );
+    expect(points).toEqual([]);
+  });
+
+  /** Seeds a bundle, a patch to it and both base records; returns its path and a patching client's headers. */
+  const seedBundle = async (label: string) => {
+    const bytes = (text: string) => new Uint8Array(encoder.encode(text));
+    const p = await pair(
+      bytes(`${label} base bundle`),
+      bytes(`${label} target bundle, longer than its patch`),
+      bytes(`${label} patch`),
+    );
+    const [current, requested] = label === "full" ? [ID(101), ID(102)] : [ID(103), ID(104)];
+    await harness.put(baseKey(current), baseRecord(current, p.baseHash));
+    await harness.put(baseKey(requested), baseRecord(requested, p.targetHash));
+    await harness.put(p.bundleKey, p.target);
+    await harness.put(p.patchKey, p.patch);
+    const headers = {
+      "eas-client-id": CLIENT_LOW,
+      "expo-current-update-id": current,
+      "expo-requested-update-id": requested,
+    };
+    return { p, headers, hex: p.bundleKey.slice("bundles/".length) };
+  };
+
+  test("a full bundle and a patch each record the bytes sent and the bundle's size", async () => {
+    const full = await seedBundle("full");
+    const patched = await seedBundle("patched");
+    const statuses: number[] = [];
+    const { points, tokens } = await capture(async () => {
+      statuses.push((await harness.request(full.p.path, full.headers)).status);
+      const patchHeaders = { ...patched.headers, "a-im": "bsdiff" };
+      statuses.push((await harness.request(patched.p.path, patchHeaders)).status);
+    }, [CLIENT_LOW]);
+    expect(statuses).toEqual([200, 226]);
+    expect(points.map((p) => p.blobs)).toEqual([
+      ["bundle", full.hex, "full"],
+      ["bundle", patched.hex, "patch"],
+    ]);
+    expect(points.map((p) => p.doubles)).toEqual([
+      [full.p.target.length, full.p.target.length],
+      [patched.p.patch.length, patched.p.target.length],
+    ]);
+    for (const point of points) expect(tokens[0]).toContain(point.indexes[0]);
+  });
+
+  test("a HEAD, a missing bundle and a request without a client ID record nothing", async () => {
+    const { p, headers } = await seedBundle("full");
+    const { points } = await capture(async () => {
+      await (await harness.fetch(p.path, { method: "HEAD", headers })).arrayBuffer();
+      await (await harness.request(`/bundles/${"0".repeat(64)}`, headers)).arrayBuffer();
+      await (await harness.request(p.path, {})).arrayBuffer();
+    });
+    expect(points).toEqual([]);
+  });
+
+  test.each<Fault>(["throw", "reject", "hang"])(
+    "a devices sink that %ss leaves replies byte-identical",
+    async (fault) => {
+      const { p, headers } = await seedBundle("full");
+      const send = async () => {
+        const check = await manifest({ "eas-client-id": CLIENT_LOW });
+        const bundle = await harness.request(p.path, headers);
+        return [
+          check.status,
+          new Uint8Array(await check.arrayBuffer()),
+          bundle.status,
+          new Uint8Array(await bundle.arrayBuffer()),
+        ];
+      };
+      const expected = await send();
+      expect(expected[1]).toEqual(fixture("manifest.multipart"));
+      const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+      onTestFinished(() => {
+        errors.mockRestore();
+      });
+      const points = harness.captureDevices(fault);
+      expect(await send()).toEqual(expected);
+      expect(points()).toHaveLength(2);
     },
   );
 }

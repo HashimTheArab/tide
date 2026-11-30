@@ -66,7 +66,7 @@ import {
   replyKey,
   rootCertificate,
   rolloutBucket,
-  rolloutClientId,
+  clientIdOf,
   rolloutSide,
   s3BodyProblem,
   s3ErrorCode,
@@ -3765,8 +3765,8 @@ describe("rollout bucketing", () => {
     [CLIENT_LOW.slice(1), undefined],
     [` ${CLIENT_LOW}`, undefined],
     [`${CLIENT_LOW}, ${CLIENT_LOW}`, undefined], // A repeated header, as both runtimes join it.
-  ])("rolloutClientId(%j) is %j", (header, id) => {
-    expect(rolloutClientId(header)).toBe(id);
+  ])("clientIdOf(%j) is %j", (header, id) => {
+    expect(clientIdOf(header)).toBe(id);
   });
 
   // Cross-checked with `printf '<updateId>:<clientId>' | shasum -a 256`: first 4 bytes mod 10,000.
