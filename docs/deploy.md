@@ -242,7 +242,8 @@ separate jobs of one workflow:
     attempt limit (`while :; do`), so only the job's `timeout-minutes` bounds it (`design.md`, One writer at a time):
 
     ```sh
-    subject=$(printf '%s\n' "$MESSAGE" | sed -n 1p | tr -d '\000-\037\177' | cut -c 1-1024)
+    subject=$(node -e 'const [line] = (process.env.MESSAGE ?? "").split("\n");
+      process.stdout.write([...line.replace(/[\0-\x1f\x7f-\x9f]/g, "")].slice(0, 1024).join(""))')
     for attempt in 1 2 3 4 5; do
       status=0
       tide publish --from "$RUNNER_TEMP/export" --channel main ${subject:+"--message=$subject"} \
@@ -256,7 +257,7 @@ separate jobs of one workflow:
   - **Message and commit.** `--message` and `--commit` label the update. Set `MESSAGE` in the
     step's `env` (for example from `github.event.head_commit.message`), never by interpolating it into the script,
     where its text would run as shell. The script passes only its first line, without control characters and cut to
-    1,024 characters, as `--message=`, so no commit message makes the publish refuse. Notes are public like everything in the bucket (`design.md`, Notes).
+    1,024 code points, as `--message=`, so no commit message makes the publish refuse. Notes are public like everything in the bucket (`design.md`, Notes).
 
 The writer job also reads `TIDE_BUILD_KEYID`, `TIDE_BUILD_INCLUDE_CERTIFICATE_CHAIN` and the build certificate, and
 refuses an export whose certificate, `keyid` or chain mode is not the builds'. What it cannot prove is that the directory is the one this run exported: that is the

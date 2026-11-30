@@ -321,6 +321,9 @@ describe("publish to disk", () => {
     for (const [message, label] of [
       [`- fix the login screen\r\n\n${"Details. ".repeat(200)}`, "- fix the login screen"],
       ["x".repeat(1100), "x".repeat(1024)],
+      ["fix\u0085 login\u009b", "fix login"],
+      ["\u00e9".repeat(1100), "\u00e9".repeat(1024)],
+      ["\u0085", null],
       ["", null],
     ] as const) {
       const { status, stdout } = spawnSync("sh", ["-c", recipe], {
