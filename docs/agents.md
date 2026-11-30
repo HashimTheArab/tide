@@ -17,7 +17,7 @@ fields and exit codes stay in [design.md](design.md); this page only points at t
   it serves. Only the CLI does, by writing the bucket.
 - **One writer at a time.** `publish`, `rollout`, `rollback`, `republish` and `register-build` run only as CI jobs in
   the bucket's one concurrency group ([Publishing](deploy.md#publishing)), never from a laptop beside it. Start that
-  job rather than the command. `status`, `storage`, `probe` and `stats` write nothing and can run at any time.
+  job rather than the command. `status`, `storage`, `probe`, `stats` and `dashboard` write nothing to the bucket and can run at any time.
 - **Branch on exit codes and [JSON output](design.md#json-output),** never on text. Check `schema` before reading a
   document.
 
@@ -28,6 +28,7 @@ fields and exit codes stay in [design.md](design.md); this page only points at t
 | `tide probe` | The [build pins](design.md#keys): no bucket, no signing key |
 | `tide stats` | A Cloudflare token that can only read analytics ([variables](design.md#tide-stats)): no bucket, no signing key |
 | `tide status`, `tide storage` | The bucket, read-only ([credentials](design.md#bucket-configuration)) |
+| `tide dashboard` | The bucket, read-only, and optionally the `tide stats` token: no signing key |
 | `tide rollout`, `tide register-build` | The bucket, read and write, and the build pins. They sign nothing, so they get no signing key |
 | `tide publish`, `tide rollback`, `tide republish` | The bucket, read and write, the build pins and the signing key |
 

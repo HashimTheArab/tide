@@ -2,6 +2,7 @@
 import type { Bucket } from "./bucket.ts";
 import { BucketError } from "./bucket.ts";
 import { CERTIFICATE_USAGE, certificate } from "./certificate.ts";
+import { DASHBOARD_USAGE, dashboard } from "./dashboard.ts";
 import { EXPORT_USAGE, exportProject } from "./export.ts";
 import { PROBE_USAGE, probe } from "./probe.ts";
 import { REPUBLISH_USAGE, ROLLBACK_USAGE, republish, rollback } from "./publish-rollback.ts";
@@ -13,7 +14,7 @@ import { status } from "./status.ts";
 import { storage } from "./storage-report.ts";
 import { bucketFromEnv } from "./storage.ts";
 
-const USAGE = `usage: tide status\nusage: tide storage\n${EXPORT_USAGE}\n${PUBLISH_USAGE}\n${ROLLOUT_USAGE}\n${ROLLBACK_USAGE}\n${REPUBLISH_USAGE}\n${REGISTER_BUILD_USAGE}\n${PROBE_USAGE}\n${STATS_USAGE}\n${CERTIFICATE_USAGE}`;
+const USAGE = `usage: tide status\nusage: tide storage\n${EXPORT_USAGE}\n${PUBLISH_USAGE}\n${ROLLOUT_USAGE}\n${ROLLBACK_USAGE}\n${REPUBLISH_USAGE}\n${REGISTER_BUILD_USAGE}\n${PROBE_USAGE}\n${STATS_USAGE}\n${DASHBOARD_USAGE}\n${CERTIFICATE_USAGE}`;
 // The listing alone names --json and the rollout probe, so every refusal keeps its text.
 const LISTING = `${USAGE}
        tide status --json
@@ -34,6 +35,7 @@ const COMMANDS = {
   "register-build": registerBuild,
   probe,
   stats,
+  dashboard,
   certificate,
 };
 // Commands whose one argument, if any, is --json.

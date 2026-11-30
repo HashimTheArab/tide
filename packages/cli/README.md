@@ -56,6 +56,7 @@ first, as in [Signing identity](https://github.com/HashimTheArab/tide/blob/main/
 | `tide storage`                  | Lists files nothing uses any more; deletes nothing          |
 | `tide probe`                    | Checks a live server the way an installed app would         |
 | `tide stats`                    | Counts update checks and failures; Workers only             |
+| `tide dashboard --out <file>`   | Writes one private page of every update, its state and use  |
 
 `tide publish --json` prints one JSON document for scripts to read, and so do `tide rollout --json`,
 `tide rollback --json`, `tide republish --json`, `tide status --json`, `tide storage --json`, `tide probe --json` and
