@@ -1,6 +1,15 @@
-import { execFileSync } from "node:child_process";
-import { cpSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  cpSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -26,6 +35,7 @@ import {
   decodeRecord,
   encodeRecord,
   launchUrl,
+  noteKey,
   recordKey,
 } from "../src/publish-record.ts";
 import { PUBLISH_USAGE, publish, recordedKeys } from "../src/publish.ts";
@@ -256,6 +266,85 @@ describe("publish to disk", () => {
       err: [`tide: ${MISMATCH}`],
     });
     expect(tree(root)).toEqual(before);
+  });
+
+  test.each<[string, string[], string]>([
+    [
+      "a control character",
+      ["--message", "fix\u001b[2J"],
+      "--message must be 1 to 1024 characters without control characters but tab and newline",
+    ],
+    [
+      "an empty message",
+      ["--message", ""],
+      "--message must be 1 to 1024 characters without control characters but tab and newline",
+    ],
+    [
+      "1,025 characters",
+      ["--message", "é".repeat(1025)],
+      "--message must be 1 to 1024 characters without control characters but tab and newline",
+    ],
+    ["a short SHA", ["--commit", "abc1234"], "--commit must be a full lowercase hex commit SHA"],
+    [
+      "an uppercase SHA",
+      ["--commit", "A".repeat(40)],
+      "--commit must be a full lowercase hex commit SHA",
+    ],
+  ])("a note with %s is refused before any write", async (_, args, message) => {
+    const root = tempRoot();
+    const before = tree(root);
+    expect(await publishIn(artifact(), env({ TIDE_DISK_DIR: root }), args)).toEqual({
+      code: 2,
+      out: [],
+      err: [`tide: ${message}`],
+    });
+    expect(tree(root)).toEqual(before);
+  });
+
+  test("deploy.md's publish loop labels the update with any commit message's first line, or none", () => {
+    const deploy = readFileSync(fileURLToPath(new URL("../../../docs/deploy.md", import.meta.url)));
+    const recipe = /```sh\n((?:(?!```)[\s\S])*?tide publish --from[\s\S]*?)```/.exec(
+      deploy.toString(),
+    )![1]!;
+    const temp = tempRoot();
+    renameSync(artifact(), join(temp, "export"));
+    mkdirSync(join(temp, "bin"));
+    writeFileSync(
+      join(temp, "bin/tide"),
+      `#!/bin/sh\nexec "${process.execPath}" "${MAIN}" "$@"\n`,
+      {
+        mode: 0o755,
+      },
+    );
+    const root = tempRoot();
+    const sha = "0123456789abcdef".repeat(2) + "01234567";
+    for (const [message, label] of [
+      [`- fix the login screen\r\n\n${"Details. ".repeat(200)}`, "- fix the login screen"],
+      ["x".repeat(1100), "x".repeat(1024)],
+      ["fix\u0085 login\u009b", "fix login"],
+      ["\u00e9".repeat(1100), "\u00e9".repeat(1024)],
+      ["\u0085", null],
+      ["", null],
+    ] as const) {
+      const { status, stdout } = spawnSync("sh", ["-c", recipe], {
+        env: {
+          ...env({ TIDE_DISK_DIR: root }),
+          PATH: `${join(temp, "bin")}:${process.env.PATH}`,
+          RUNNER_TEMP: temp,
+          MESSAGE: message,
+          GITHUB_SHA: sha,
+        },
+        encoding: "utf8",
+      });
+      expect(status).toBe(0);
+      const id = stdout.split(" ")[1]!;
+      const note = diskObjects(root).get(noteKey(id))!;
+      expect(JSON.parse(new TextDecoder().decode(note))).toEqual({
+        version: 1,
+        message: label,
+        commit: sha,
+      });
+    }
   });
 
   describe("asset key identity", () => {
@@ -703,6 +792,7 @@ describe("publish to S3", () => {
         const { id } = (await expectPublished(objects, key)).manifest;
         ids.set(recordKey(id), `record of ${key}`);
         ids.set(baseKey(id), `base of ${key}`);
+        ids.set(noteKey(id), `note of ${key}`);
       }
       return [...objects.keys()].map((k) => ids.get(k) ?? k).sort();
     };
@@ -732,9 +822,10 @@ describe("publish to S3", () => {
     s3.puts.length = 0;
     expect((await publishIn(app, env(s3Env()))).code).toBe(0);
     // Repeat publishes upload no bundle or asset.
-    expect(s3.puts.filter((k) => !/^(?:updates|bases)\//.test(k))).toEqual([IOS, ANDROID]);
-    expect(s3.puts.filter((k) => k.startsWith("updates/"))).toHaveLength(2);
-    expect(s3.puts.filter((k) => k.startsWith("bases/"))).toHaveLength(2);
+    expect(s3.puts.filter((k) => !/^(?:updates|bases|notes)\//.test(k))).toEqual([IOS, ANDROID]);
+    for (const prefix of ["updates/", "bases/", "notes/"]) {
+      expect(s3.puts.filter((k) => k.startsWith(prefix))).toHaveLength(2);
+    }
     expect((await createdAt(s3.objects, IOS)) > first.ios).toBe(true);
     expect((await createdAt(s3.objects, ANDROID)) > first.android).toBe(true);
   });

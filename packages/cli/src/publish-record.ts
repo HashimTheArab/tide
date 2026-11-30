@@ -234,3 +234,55 @@ export async function readBaseRecord(
   }
   return record;
 }
+
+/** `--message` and `--commit`, each null when not given. */
+export interface NoteText {
+  readonly message: string | null;
+  readonly commit: string | null;
+}
+
+export const NOTE_USAGE = "[--message <text>] [--commit <sha>]";
+const MAX_MESSAGE = 1024;
+const COMMIT = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+export const noteKey = (id: string) => `notes/${id}.json`;
+
+/** Returns `--message` and `--commit`, refusing a message with a control character or a commit not a full SHA. */
+export function noteText(values: {
+  message?: string | undefined;
+  commit?: string | undefined;
+}): NoteText {
+  const { message = null, commit = null } = values;
+  if (message !== null && !messageOk(message)) {
+    throw new PublishError(
+      `--message must be 1 to ${MAX_MESSAGE} characters without control characters but tab and newline`,
+    );
+  }
+  if (commit !== null && !COMMIT.test(commit)) {
+    throw new PublishError("--commit must be a full lowercase hex commit SHA");
+  }
+  return { message, commit };
+}
+
+/** True for 1 to 1,024 code points with no control character but tab and newline, which could rewrite a terminal. */
+function messageOk(m: string): boolean {
+  if (m === "") return false;
+  let length = 0;
+  for (const c of m) {
+    const n = c.codePointAt(0) ?? 0;
+    if ((n < 0x20 && n !== 0x09 && n !== 0x0a) || (n >= 0x7f && n <= 0x9f)) return false;
+    if (++length > MAX_MESSAGE) return false;
+  }
+  return true;
+}
+
+/**
+ * Returns the bytes of a note. A rollback to the embedded update has no update ID, so its note also names the
+ * pointer it wrote and its commitTime.
+ */
+export function encodeNote(
+  text: NoteText,
+  rollback?: { readonly pointer: string; readonly commitTime: string },
+): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(encoder.encode(JSON.stringify({ version: VERSION, ...text, ...rollback })));
+}

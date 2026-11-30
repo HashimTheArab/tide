@@ -23,7 +23,7 @@ import type { Env, StoredNoUpdate, Writer } from "./keys.ts";
 import type { PointerState } from "./pointer.ts";
 import type { ExportedPlatform } from "./publish-export.ts";
 import type { PatchBase } from "./publish-patch.ts";
-import type { Platform, ReleaseRecord } from "./publish-record.ts";
+import type { NoteText, Platform, ReleaseRecord } from "./publish-record.ts";
 import { BucketError } from "./bucket.ts";
 import { jsonDocument } from "./json.ts";
 import { KeyError, openWriter, sameBytes } from "./keys.ts";
@@ -39,11 +39,15 @@ import { readProjectExport } from "./publish-export.ts";
 import { preparePatches, uploadPatches } from "./publish-patch.ts";
 import {
   BASE_PREFIX,
+  NOTE_USAGE,
   PublishError,
   RECORD_PREFIX,
   assetUrl,
+  encodeNote,
   encodeRecord,
   launchUrl,
+  noteKey,
+  noteText,
   readBaseRecord,
   readReleaseRecord,
   recordKey,
@@ -101,8 +105,7 @@ type Done = (pointer: PointerWrite) => void;
 type KeyHashes = Map<string, { readonly hash: string; readonly source: string }>;
 
 const SCHEMA = 1;
-export const PUBLISH_USAGE =
-  "usage: tide publish --from <dir> --channel <name> [--rollout <percent>] [--add-identity]";
+export const PUBLISH_USAGE = `usage: tide publish --from <dir> --channel <name> [--rollout <percent>] [--add-identity] ${NOTE_USAGE}`;
 const MAX_SKEW_MS = 60_000;
 
 /**
@@ -191,7 +194,7 @@ async function prepare(
   env: Env,
   { now = Date.now, cwd = process.cwd() }: PublishOptions,
 ) {
-  const { channel, from, percent, addIdentity, json } = parse(args, cwd);
+  const { channel, from, percent, addIdentity, json, text } = parse(args, cwd);
   const serverUrl = configuredBase(env, "TIDE_SERVER_URL");
   const assetBase = configuredBase(env, "TIDE_ASSET_URL");
 
@@ -223,14 +226,14 @@ async function prepare(
     };
     let earlier;
     if (percent !== undefined) {
-      const staged = await stagedRollout(writer, t, draft, percent);
+      const staged = await stagedRollout(writer, t, draft, percent, text);
       if (staged !== undefined) {
         writes.push(staged);
         continue;
       }
       earlier = await earlierOf(writer.identity, t.key, t.previous);
     }
-    const c = await compose(writer, draft, createdAtFloor(local, t.previous), t);
+    const c = await compose(writer, draft, createdAtFloor(local, t.previous), t, text);
     records.push(...c.records);
     if (percent === undefined) {
       writes.push(c.pointer);
@@ -388,6 +391,8 @@ function parse(args: readonly string[], cwd: string) {
         rollout: { type: "string" },
         "add-identity": { type: "boolean" },
         json: { type: "boolean" },
+        message: { type: "string" },
+        commit: { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -400,7 +405,8 @@ function parse(args: readonly string[], cwd: string) {
   }
   replyKey(channel, "1", "ios"); // Refuses a bad channel before the export is read.
   const percent = rollout === undefined ? undefined : percentOf(rollout, "--rollout");
-  return { channel, from: resolve(cwd, from), percent, addIdentity, json };
+  const text = noteText(values);
+  return { channel, from: resolve(cwd, from), percent, addIdentity, json, text };
 }
 
 /** Returns `parse()`, turning parseArgs' own error into a usage refusal. */
@@ -513,6 +519,7 @@ export async function compose(
   draft: DraftRecord,
   createdAtMs: number,
   { key, previous }: { readonly key: string; readonly previous: PointerState },
+  text: NoteText,
 ): Promise<{ records: Plan["records"]; manifest: Rollout["new"]; pointer: PointerWrite }> {
   const updateId = randomUUID();
   const date = new Date(createdAtMs);
@@ -556,6 +563,7 @@ export async function compose(
     records: [
       [recordKey(updateId), encodeRecord({ ...draft, updateId, createdAt })],
       [baseKey(updateId), base],
+      [noteKey(updateId), encodeNote(text)],
     ],
     manifest: stored,
     pointer: {

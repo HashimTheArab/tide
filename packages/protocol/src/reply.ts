@@ -80,7 +80,7 @@ const RECORD_FIELDS: Record<Kind, readonly string[]> = {
 /** A content-addressed bundle or asset key; lowercase, so it is safe on case-insensitive disks. */
 export const CONTENT_KEY = /^(?:assets|bundles)\/[0-9a-f]{64}$/;
 // Release record, base record and patch keys, lowercase for the same reason.
-const RECORD_KEY = new RegExp(`^updates/${UUID.source.slice(1, -1)}\\.json$`);
+const RECORD_KEY = new RegExp(`^(?:updates|notes)/${UUID.source.slice(1, -1)}\\.json$`);
 const BASE_KEY = new RegExp(`^bases/${UUID.source.slice(1, -1)}$`);
 const PATCH_KEY = /^patches\/[0-9a-f]{64}\/[0-9a-f]{64}$/;
 const IDENTITY_KEY = /^identities\/[0-9a-f]{64}$/;
