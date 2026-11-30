@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 
 import {
   NO_UPDATE_KEY,
+  ProtocolError,
   baseKey,
   certificatePublicKey,
   decodeBaseRecord,
@@ -17,6 +18,7 @@ import {
   verifyExpoSignature,
 } from "@tide-ota/protocol";
 
+import type { Note } from "../src/publish-record.ts";
 import type { Objects } from "./publish-fixture.ts";
 import { FAKE_S3 } from "../../server/test/fakes/s3.ts";
 import { runEntry } from "../../server/test/node/entry.ts";
@@ -25,7 +27,10 @@ import {
   assetUrl,
   decodeRecord,
   encodeRecord,
+  decodeNote,
+  encodeNote,
   launchUrl,
+  noteKey,
   recordKey,
 } from "../src/publish-record.ts";
 import { PUBLISH_USAGE, publish, recordedKeys } from "../src/publish.ts";
@@ -256,6 +261,70 @@ describe("publish to disk", () => {
       err: [`tide: ${MISMATCH}`],
     });
     expect(tree(root)).toEqual(before);
+  });
+
+  test.each<[string, string[], string]>([
+    [
+      "a control character",
+      ["--message", "fix\u001b[2J"],
+      "--message must be 1 to 1024 characters without control characters but tab and newline",
+    ],
+    [
+      "an empty message",
+      ["--message", ""],
+      "--message must be 1 to 1024 characters without control characters but tab and newline",
+    ],
+    [
+      "1,025 characters",
+      ["--message", "é".repeat(1025)],
+      "--message must be 1 to 1024 characters without control characters but tab and newline",
+    ],
+    ["a short SHA", ["--commit", "abc1234"], "--commit must be a full lowercase hex commit SHA"],
+    [
+      "an uppercase SHA",
+      ["--commit", "A".repeat(40)],
+      "--commit must be a full lowercase hex commit SHA",
+    ],
+  ])("a note with %s is refused before any write", async (_, args, message) => {
+    const root = tempRoot();
+    const before = tree(root);
+    expect(await publishIn(artifact(), env({ TIDE_DISK_DIR: root }), args)).toEqual({
+      code: 2,
+      out: [],
+      err: [`tide: ${message}`],
+    });
+    expect(tree(root)).toEqual(before);
+  });
+
+  test("a note decodes only from the bytes encodeNote writes, and its IDs match its kind", () => {
+    const UNKNOWN_UPDATE = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
+    const note: Note = {
+      kind: "publish",
+      channel: "main",
+      runtimeVersion: "1.0.0",
+      platform: "ios",
+      time: "2026-11-30T12:00:00.000Z",
+      updateId: UNKNOWN_UPDATE,
+      source: null,
+      message: "é".repeat(1024),
+      commit: null,
+    };
+    const bytes = encodeNote(note);
+    expect(decodeNote(bytes)).toEqual(note);
+    const text = new TextDecoder().decode(bytes);
+    for (const changed of [text.replace(",", ", "), text.replace('"version":1', '"version":2')]) {
+      expect(() => decodeNote(utf8(changed))).toThrow(ProtocolError);
+    }
+    // A publish has no source, a republish needs one, and only a rollback to the embedded update has no update ID.
+    for (const wrong of [
+      { ...note, source: UNKNOWN_UPDATE },
+      { ...note, kind: "republish" },
+      { ...note, updateId: null },
+      { ...note, kind: "rollback", updateId: null, source: UNKNOWN_UPDATE },
+    ] as const) {
+      expect(() => encodeNote(wrong)).toThrow(ProtocolError);
+    }
+    expect(() => encodeNote({ ...note, kind: "rollback", updateId: null })).not.toThrow();
   });
 
   describe("asset key identity", () => {
@@ -703,6 +772,7 @@ describe("publish to S3", () => {
         const { id } = (await expectPublished(objects, key)).manifest;
         ids.set(recordKey(id), `record of ${key}`);
         ids.set(baseKey(id), `base of ${key}`);
+        ids.set(noteKey(id), `note of ${key}`);
       }
       return [...objects.keys()].map((k) => ids.get(k) ?? k).sort();
     };
@@ -732,9 +802,10 @@ describe("publish to S3", () => {
     s3.puts.length = 0;
     expect((await publishIn(app, env(s3Env()))).code).toBe(0);
     // Repeat publishes upload no bundle or asset.
-    expect(s3.puts.filter((k) => !/^(?:updates|bases)\//.test(k))).toEqual([IOS, ANDROID]);
-    expect(s3.puts.filter((k) => k.startsWith("updates/"))).toHaveLength(2);
-    expect(s3.puts.filter((k) => k.startsWith("bases/"))).toHaveLength(2);
+    expect(s3.puts.filter((k) => !/^(?:updates|bases|notes)\//.test(k))).toEqual([IOS, ANDROID]);
+    for (const prefix of ["updates/", "bases/", "notes/"]) {
+      expect(s3.puts.filter((k) => k.startsWith(prefix))).toHaveLength(2);
+    }
     expect((await createdAt(s3.objects, IOS)) > first.ios).toBe(true);
     expect((await createdAt(s3.objects, ANDROID)) > first.android).toBe(true);
   });

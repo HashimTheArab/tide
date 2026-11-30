@@ -5,6 +5,7 @@ import { expect, test } from "vitest";
 import { NO_UPDATE_KEY, decodeStoredReply } from "@tide-ota/protocol";
 
 import type { Objects } from "./publish-fixture.ts";
+import { decodeNote, noteKey } from "../src/publish-record.ts";
 import { publish } from "../src/publish.ts";
 import { tempRoot } from "./helpers.ts";
 import {
@@ -90,10 +91,27 @@ test("export then publish --from at a fixed time stores the golden objects, ever
   const exported = await exportIn(project().root);
   expect(exported.code).toBe(0);
   s3.setNow(T);
-  await publishAt(["--from", exported.dir], s3Env(), T);
+  const text = ["--message", "First build\nwith two lines", "--commit", "a".repeat(40)];
+  await publishAt(["--from", exported.dir, ...text], s3Env(), T);
   expect(digests(normalised(s3.objects))).toEqual(golden());
   // The golden replaces each signature; the real ones verify under the run's certificate.
-  for (const key of [IOS, ANDROID]) await signedManifest(s3.objects, key);
+  for (const [key, platform] of [
+    [IOS, "ios"],
+    [ANDROID, "android"],
+  ] as const) {
+    const { manifest } = await signedManifest(s3.objects, key);
+    expect(decodeNote(s3.objects.get(noteKey(manifest.id))!)).toEqual({
+      kind: "publish",
+      channel: "main",
+      runtimeVersion: "1.0.0",
+      platform,
+      time: manifest.createdAt,
+      updateId: manifest.id,
+      source: null,
+      message: "First build\nwith two lines",
+      commit: "a".repeat(40),
+    });
+  }
   const noUpdate = decodeStoredReply(s3.objects.get(NO_UPDATE_KEY)!);
   await signedPart(noUpdate.body, noUpdate.boundary, "directive");
 });
@@ -106,6 +124,6 @@ test("one export published at one time stores the same objects on disk and S3", 
   await publishAt(["--from", dir], { TIDE_DISK_DIR: disk }, t);
   s3.setNow(t);
   await publishAt(["--from", dir], s3Env(), t);
-  expect(s3.objects.size).toBe(12);
+  expect(s3.objects.size).toBe(14);
   expect(normalised(diskObjects(disk))).toEqual(normalised(s3.objects));
 });

@@ -50,6 +50,7 @@ One bucket (R2 or S3-compatible), written only by the CLI:
 assets/<sha256>                          immutable non-launch assets
 bundles/<sha256>                         launch bundles
 updates/<updateId>.json                  release record (CLI, Release records)
+notes/<uuid>.json                        note: a write's message and commit, for display (CLI, Notes)
 reply/<channel>/<runtime>/<platform>     stored reply: a signed manifest or rollBackToEmbedded (the pointer)
 reply/no-update                          stored reply: the signed noUpdateAvailable, or one per keyid
 legacy/map.json                          content keys that URLs from earlier servers name (legacy import)
@@ -64,8 +65,8 @@ binding. Code running inside the Worker could delete objects; it could not make 
 and hash checks. An operator who needs a strictly read-only Worker can point the S3 adapter at R2's S3 API with a
 read-only token.
 
-- **Keys** are a known prefix plus a hash (`assets/` or `bundles/` and 64 lowercase hex), a release record
-  (`updates/<lowercase UUID>.json`), a base record (`bases/<lowercase UUID>`), a patch (`patches/` and two 64
+- **Keys** are a known prefix plus a hash (`assets/` or `bundles/` and 64 lowercase hex), a release record or note
+  (`updates/` or `notes/`, a lowercase UUID and `.json`), a base record (`bases/<lowercase UUID>`), a patch (`patches/` and two 64
   lowercase hex content keys, from then to), an identity binding (`identities/` and the 64 lowercase hex SHA-256 of
   the keyid's UTF-8) or a reply key. All but reply keys are lowercase, so they are distinct on
   a case-insensitive disk and need no escaping. Objects are stored
@@ -447,7 +448,7 @@ bytes are unchanged.
 4. After the export is read: the wrapper must have run, and the launch bundle must be HBC of the base's version. A
    refusal here leaves no `tide-export.json`.
 
-`tide publish --from <dir> --channel <name> [--rollout <percent>] [--add-identity]` publishes one update per platform
+`tide publish --from <dir> --channel <name> [--rollout <percent>] [--add-identity] [--message <text>] [--commit <sha>]` publishes one update per platform
 the export names (`--rollout`: Staged rollouts; `--add-identity`: Keys, One signing identity per runtime). Exit 0 means every pointer was written, 2 that the publish was refused before any write, 1 that it failed after writes began. stdout has
 one line per pointer written: `<key> <updateId> <createdAt>`. Every writer but `register-build` takes `--json`
 (JSON output).
@@ -496,7 +497,8 @@ Steps, in order; every refusal comes before the first write, and all replies are
    at `patches/<from hex>/<to hex>` (put-if-absent, `no-store`; a lost race stored the same deterministic, checked
    bytes), then in chain mode the identity binding (put-if-absent; a winner must bind the same root), then
    `reply/no-update` (put-if-absent, or `If-Match` on the record read; in chain mode the chain is re-checked by both
-   clocks just before it), then each release record followed by its `update` base record (put-if-absent). A lost
+   clocks just before it), then each release record followed by its `update` base record and its note
+   (put-if-absent). A lost
    `reply/no-update` race is kept only when the winner needs no change from this writer (this identity's entry, and in
    chain mode the configured chain), judged without signing; otherwise the publish exits 1 and its rerun writes over
    the winner. A patch that lands late is harmless: no pointer names its target yet.
@@ -516,12 +518,33 @@ The two bases and the URL shapes give back every original URL, so a republish ke
 changes; a new URL shape needs a new `version`. `contentType` follows from `fileExtension`; the launch asset is
 always `.bundle`.
 
+**Notes.** Every pointer write that serves a new reply also writes a note, put-if-absent before the pointer, like a
+release record: `notes/<updateId>.json`, or for `rollback --embedded`, which has no update ID, `notes/<fresh UUID>.json`.
+No server reads a note and nothing checks one against the reply; they exist for the dashboard. One JSON object, keys
+in this order, no trailing newline; decode refuses anything encode would not write byte for byte:
+
+```json
+{"version":1,"kind":"rollback","channel":"main","runtimeVersion":"1.0.0","platform":"ios","time":"<ISO ms Z>","updateId":"<uuid>","source":"<uuid>","message":"Back to the build before the crash","commit":"<40 or 64 hex>"}
+```
+
+- `kind` is `publish`, `republish` or `rollback`. `updateId` is the new update, `null` only for a rollback to the
+  embedded update. `source` is the update a republish or `rollback --to` copies, `null` otherwise. `time` is the
+  update's `createdAt` or the rollback's `commitTime`.
+- `message` and `commit` are `--message` (1 to 1024 characters, no control character but tab and newline) and
+  `--commit` (a full lowercase hex SHA) on `publish`, `republish` and `rollback`, else `null`. A writer that cannot
+  meet those rules refuses before any write.
+- The bucket's public domain serves every object, notes included, to anyone who knows an update ID, and every
+  `/manifest` reply names one. Pass a message only if it may be public.
+- A writer that fails after its notes are written leaves them naming a write that never served; the rerun writes its
+  own. Older CLIs neither read nor list `notes/`, so they keep working beside a newer one.
+
 **Rollback and republish.** Both take the identity from the build pins alone (Keys), read no app config, need no
 `TIDE_SERVER_URL` or `TIDE_ASSET_URL`, and share publish's exit codes, clock and certificate checks, runtime check,
 `reply/no-update` repair and pointer writes. They take no `--add-identity`. Every refusal, including each argument rule below, comes before the
 first write; arguments are checked before the writer opens.
 
-- `tide rollback --embedded --channel <name> --runtime-version <v> [--platform ios|android]...`
+- `tide rollback --embedded --channel <name> --runtime-version <v> [--platform ios|android]...` (each also takes
+  `--message` and `--commit`, Notes)
   writes, per platform, a signed `rollBackToEmbedded` with `commitTime = max(now, previous createdAt or commitTime +
   1 ms)`. The runtime is given, never resolved, and the pointer must exist: a typo must not pass for a rollback. It
   has no release record and no `expo-manifest-filters`. stdout: `<key> - <commitTime>`.
@@ -593,7 +616,7 @@ means named by:
 - any base record: `bundles/` for its launch hash. Embedded assets live in the store build, not the bucket;
 - `legacy/map.json`.
 
-Nothing under `bases/` or `patches/` is ever reported.
+Nothing under `bases/`, `patches/` or `notes/` is ever reported.
 
 A name outside the key grammar prints as a JSON string with every character outside printable ASCII written `\uXXXX`.
 It writes nothing and takes no lock, so the report is exact for a quiescent bucket: a record committed after the

@@ -607,12 +607,13 @@ Date.now = () => {
 // Literal text, not the constants, so a refusal's text cannot change with them.
 const USAGE = {
   publish:
-    "usage: tide publish --from <dir> --channel <name> [--rollout <percent>] [--add-identity]",
+    "usage: tide publish --from <dir> --channel <name> [--rollout <percent>] [--add-identity] [--message <text>] [--commit <sha>]",
   rollout:
     "usage: tide rollout <percent>|complete|revert --channel <name> --runtime-version <version> [--platform ios|android]...",
   rollback:
-    "usage: tide rollback --embedded --channel <name> --runtime-version <version> [--platform ios|android]...\n       tide rollback --to <updateId> [--to <updateId>]...",
-  republish: "usage: tide republish <updateId>... [--channel <name>] [--runtime-version <version>]",
+    "usage: tide rollback --embedded --channel <name> --runtime-version <version> [--platform ios|android]... [--message <text>] [--commit <sha>]\n       tide rollback --to <updateId> [--to <updateId>]... [--message <text>] [--commit <sha>]",
+  republish:
+    "usage: tide republish <updateId>... [--channel <name>] [--runtime-version <version>] [--message <text>] [--commit <sha>]",
   probe:
     "usage: tide probe --server-url <url> --channel <name> --runtime-version <version> --platform ios|android [--app-id <id>]",
 };

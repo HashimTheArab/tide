@@ -13,7 +13,7 @@ import {
 import type { Manifest } from "./publish-fixture.ts";
 import { runEntry } from "../../server/test/node/entry.ts";
 import { diskBucket } from "../src/disk.ts";
-import { decodeRecord, recordKey } from "../src/publish-record.ts";
+import { decodeNote, decodeRecord, noteKey, recordKey } from "../src/publish-record.ts";
 import { republish, rollback } from "../src/publish-rollback.ts";
 import { publish } from "../src/publish.ts";
 import { run, tempRoot, utf8 } from "./helpers.ts";
@@ -186,7 +186,15 @@ describe.each(Object.keys(STORES) as (keyof typeof STORES)[])("on %s", (kind) =>
     // A pointer ahead of the clock, and no reply/no-update to repair.
     const ahead = Math.floor(Date.now() / 1000) * 1000 + 3_600_000;
     await put(store, IOS, await seededPointer("manifest", ahead));
-    const args = ["--embedded", "--channel", "main", "--runtime-version", "1.0.0"];
+    const args = [
+      "--embedded",
+      "--channel",
+      "main",
+      "--runtime-version",
+      "1.0.0",
+      "--message",
+      "Crash on launch",
+    ];
     const result = await run(
       MAIN,
       ["rollback", ...args, "--platform", "ios"],
@@ -198,6 +206,21 @@ describe.each(Object.keys(STORES) as (keyof typeof STORES)[])("on %s", (kind) =>
 
     const stored = decodeStoredReply(store.objects().get(IOS)!);
     expect(stored.kind).toBe("rollBackToEmbedded");
+    // No update ID names a rollback to the embedded update, so its one note is under a fresh ID.
+    const notes = [...store.objects()].filter(([k]) => k.startsWith("notes/"));
+    expect(notes.map(([, bytes]) => decodeNote(bytes))).toEqual([
+      {
+        kind: "rollback",
+        channel: "main",
+        runtimeVersion: "1.0.0",
+        platform: "ios",
+        time: commitTime,
+        updateId: null,
+        source: null,
+        message: "Crash on launch",
+        commit: null,
+      },
+    ]);
     const server = await serve(store);
     // The client still runs the update the rollback replaces.
     const res = await server.manifest("main", "ios", "0f6a9a3e-6c1b-4c4e-9d55-2b8f3f7c1a90");
@@ -245,7 +268,23 @@ describe.each(Object.keys(STORES) as (keyof typeof STORES)[])("on %s", (kind) =>
     expect(store.snapshot().get(IOS)).toEqual(before.get(IOS));
     expectBase(store, manifest, "ios");
     if (kind === "s3")
-      expect(s3.puts).toEqual([recordKey(manifest.id), baseKey(manifest.id), BETA]);
+      expect(s3.puts).toEqual([
+        recordKey(manifest.id),
+        baseKey(manifest.id),
+        noteKey(manifest.id),
+        BETA,
+      ]);
+    expect(decodeNote(store.objects().get(noteKey(manifest.id))!)).toEqual({
+      kind: "republish",
+      channel: "beta",
+      runtimeVersion: "1.0.0",
+      platform: "ios",
+      time: manifest.createdAt,
+      updateId: manifest.id,
+      source: a.id,
+      message: null,
+      commit: null,
+    });
 
     const server = await serve(store);
     const served = await servedManifest(await server.manifest("beta", "ios"), store, BETA);
@@ -259,12 +298,30 @@ describe.each(Object.keys(STORES) as (keyof typeof STORES)[])("on %s", (kind) =>
     const b = await publishIos(store, exportB());
     expect(b.launchAsset.hash).not.toBe(a.launchAsset.hash);
     s3.puts.length = 0;
-    const result = await cmd("rollback", ["--to", a.id], writerEnv(store));
+    const result = await cmd(
+      "rollback",
+      ["--to", a.id, "--message", "Back to A", "--commit", "b".repeat(64)],
+      writerEnv(store),
+    );
     expect(result.err).toEqual([]);
 
     const { manifest } = await signedManifest(store.objects(), IOS);
     expectBase(store, manifest, "ios");
-    if (kind === "s3") expect(s3.puts).toEqual([recordKey(manifest.id), baseKey(manifest.id), IOS]);
+    if (kind === "s3") {
+      expect(s3.puts).toEqual([
+        recordKey(manifest.id),
+        baseKey(manifest.id),
+        noteKey(manifest.id),
+        IOS,
+      ]);
+    }
+    expect(decodeNote(store.objects().get(noteKey(manifest.id))!)).toMatchObject({
+      kind: "rollback",
+      updateId: manifest.id,
+      source: a.id,
+      message: "Back to A",
+      commit: "b".repeat(64),
+    });
     expect(result.out).toEqual([`${IOS} ${manifest.id} ${manifest.createdAt}`]);
     expect([a.id, b.id]).not.toContain(manifest.id);
     expect(code(manifest)).toEqual(code(a));
@@ -689,7 +746,12 @@ describe("on S3", () => {
       expect(result.code).toBe(1);
       expect(result.out).toEqual([`${IOS} - ${new Date(T + 1).toISOString()}`]);
       expect(result.err).toEqual(["tide: TIDE_BUILD_CERTIFICATE: certificate has expired"]);
-      expect(s3.puts).toEqual([IOS]);
+      // Both notes go before any pointer, as records do.
+      expect(s3.puts.map((k) => (k.startsWith("notes/") ? "note" : k))).toEqual([
+        "note",
+        "note",
+        IOS,
+      ]);
     });
   });
 });

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 
 import {
@@ -8,11 +9,21 @@ import {
 } from "@tide-ota/protocol";
 
 import type { Env, Writer } from "./keys.ts";
+import type { Note, NoteText } from "./publish-record.ts";
 import type { Plan, PublishOptions } from "./publish.ts";
 import { isKey } from "./bucket.ts";
 import { openWriter } from "./keys.ts";
 import { createdAtFloor } from "./pointer.ts";
-import { PublishError, platformsOf, recordKey } from "./publish-record.ts";
+import {
+  NOTE_USAGE,
+  PublishError,
+  encodeNote,
+  noteKey,
+  noteText,
+  platformOf,
+  platformsOf,
+  recordKey,
+} from "./publish-record.ts";
 import {
   commit,
   compose,
@@ -25,10 +36,9 @@ import {
   writeStep,
 } from "./publish.ts";
 
-export const ROLLBACK_USAGE = `usage: tide rollback --embedded --channel <name> --runtime-version <version> [--platform ios|android]...
-       tide rollback --to <updateId> [--to <updateId>]...`;
-export const REPUBLISH_USAGE =
-  "usage: tide republish <updateId>... [--channel <name>] [--runtime-version <version>]";
+export const ROLLBACK_USAGE = `usage: tide rollback --embedded --channel <name> --runtime-version <version> [--platform ios|android]... ${NOTE_USAGE}
+       tide rollback --to <updateId> [--to <updateId>]... ${NOTE_USAGE}`;
+export const REPUBLISH_USAGE = `usage: tide republish <updateId>... [--channel <name>] [--runtime-version <version>] ${NOTE_USAGE}`;
 
 /** What a write command does once its arguments are parsed, given the opened writer. */
 type Prepare = (writer: Writer, now: () => number) => Promise<Plan>;
@@ -53,6 +63,8 @@ export async function rollback(
           "runtime-version": { type: "string" },
           platform: { type: "string", multiple: true },
           json: { type: "boolean" },
+          message: { type: "string" },
+          commit: { type: "string" },
         },
         strict: true,
         allowPositionals: false,
@@ -60,6 +72,7 @@ export async function rollback(
     );
     const { embedded, to, channel, platform, json = false } = values;
     const runtime = values["runtime-version"];
+    const text = noteText(values);
     if (embedded === true && to !== undefined) {
       throw new PublishError(`give --embedded or --to, not both; ${ROLLBACK_USAGE}`);
     }
@@ -69,14 +82,14 @@ export async function rollback(
           "--to rolls each update back on its own pointer: it takes no --channel, --runtime-version or --platform",
         );
       }
-      return { json, prepare: republishing(updateIds(to)) };
+      return { json, prepare: republishing(updateIds(to), { kind: "rollback", ...text }) };
     }
     if (embedded !== true) throw new PublishError(`give --embedded or --to; ${ROLLBACK_USAGE}`);
     if (channel === undefined || runtime === undefined) {
       throw new PublishError(`--embedded needs --channel and --runtime-version; ${ROLLBACK_USAGE}`);
     }
     const keys = platformsOf(platform).map((p) => replyKey(channel, runtime, p));
-    return { json, prepare: rollingBack(keys) };
+    return { json, prepare: rollingBack(keys, text) };
   });
 }
 
@@ -97,6 +110,8 @@ export async function republish(
           channel: { type: "string" },
           "runtime-version": { type: "string" },
           json: { type: "boolean" },
+          message: { type: "string" },
+          commit: { type: "string" },
         },
         strict: true,
         allowPositionals: true,
@@ -110,7 +125,8 @@ export async function republish(
     // Refuses a bad channel or runtime before the writer opens.
     if (channel !== undefined) replyKey(channel, "1", "ios");
     if (runtime !== undefined) replyKey("main", runtime, "ios");
-    return { json, prepare: republishing(updateIds(positionals), channel, runtime) };
+    const note = { kind: "republish", ...noteText(values) } as const;
+    return { json, prepare: republishing(updateIds(positionals), note, channel, runtime) };
   });
 }
 
@@ -139,13 +155,14 @@ function updateIds(ids: readonly string[]): readonly string[] {
 }
 
 /** Signs a `rollBackToEmbedded` for each existing pointer, committed after the time it replaces. */
-function rollingBack(keys: readonly string[]): Prepare {
+function rollingBack(keys: readonly string[], text: NoteText): Prepare {
   return async (writer, now) => {
     const { targets, local, checkCertificate } = await readTargets(
       writer,
       keys.map((key) => ({ key })),
       now,
     );
+    const records = [];
     const pointers = [];
     for (const { key, previous } of targets) {
       // A typo in the channel or runtime must not "succeed" while the bad update keeps serving.
@@ -157,14 +174,28 @@ function rollingBack(keys: readonly string[]): Prepare {
         "directive",
         buildRollBackToEmbedded({ commitTime }),
       );
+      const time = commitTime.toISOString();
+      const [, channel = "", runtimeVersion = "", platform] = key.split("/");
+      const note = {
+        kind: "rollback",
+        channel,
+        runtimeVersion,
+        platform: platformOf(platform ?? ""),
+        time,
+      } as const;
+      // No update ID names it, so the note is filed under a fresh one.
+      records.push([
+        noteKey(randomUUID()),
+        encodeNote({ ...note, updateId: null, source: null, ...text }),
+      ] as const);
       pointers.push({
         key,
         previous,
         reply: encodeStoredReply({ kind: "rollBackToEmbedded", ...multipart }),
-        report: { updateId: null, time: commitTime.toISOString() },
+        report: { updateId: null, time },
       });
     }
-    return await plan(writer, checkCertificate, [], pointers);
+    return await plan(writer, checkCertificate, records, pointers);
   };
 }
 
@@ -172,7 +203,12 @@ function rollingBack(keys: readonly string[]): Prepare {
  * Republishes each update's stored record under a new ID onto `channel`, or its own. Its bundle and assets must be
  * stored already; nothing is uploaded.
  */
-function republishing(ids: readonly string[], channel?: string, runtime?: string): Prepare {
+function republishing(
+  ids: readonly string[],
+  note: Pick<Note, "kind"> & NoteText,
+  channel?: string,
+  runtime?: string,
+): Prepare {
   return async (writer, now) => {
     const { bucket } = writer;
     // Every retained record decodes and agrees on asset keys, the source's included, as a publish requires.
@@ -212,7 +248,16 @@ function republishing(ids: readonly string[], channel?: string, runtime?: string
       // Newer than the code it copies too, even when that was stamped by a clock ahead of this one.
       const createdAt = Math.max(createdAtFloor(local, previous), Date.parse(record.createdAt) + 1);
       const { updateId: _, createdAt: __, ...draft } = record;
-      const c = await compose(writer, { ...draft, channel: target }, createdAt, { key, previous });
+      const c = await compose(
+        writer,
+        { ...draft, channel: target },
+        createdAt,
+        { key, previous },
+        {
+          ...note,
+          source: record.updateId,
+        },
+      );
       records.push(...c.records);
       pointers.push(c.pointer);
     }

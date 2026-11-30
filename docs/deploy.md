@@ -244,12 +244,16 @@ separate jobs of one workflow:
     ```sh
     for attempt in 1 2 3 4 5; do
       status=0
-      tide publish --from "$RUNNER_TEMP/export" --channel main || status=$?
+      tide publish --from "$RUNNER_TEMP/export" --channel main --message "$MESSAGE" --commit "$GITHUB_SHA" || status=$?
       if [ "$status" -ne 1 ]; then exit "$status"; fi
       sleep 30
     done
     exit 1
     ```
+
+  - **Message and commit.** `--message` and `--commit` label the update. Set `MESSAGE` in the
+    step's `env` (for example from `github.event.head_commit.message`), never by interpolating it into the script,
+    where its text would run as shell. Notes are public like everything in the bucket (`design.md`, Notes).
 
 The writer job also reads `TIDE_BUILD_KEYID`, `TIDE_BUILD_INCLUDE_CERTIFICATE_CHAIN` and the build certificate, and
 refuses an export whose certificate, `keyid` or chain mode is not the builds'. What it cannot prove is that the directory is the one this run exported: that is the
