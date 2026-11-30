@@ -1,6 +1,17 @@
-import { appendFileSync, cpSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  cpSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
+
+import { diskPath } from "@tide-ota/protocol";
 
 import type { DataPoint } from "../../server/src/core/analytics.ts";
 import { bundlePoint, deviceCheckPoint, manifestPoint } from "../../server/src/core/analytics.ts";
@@ -206,6 +217,48 @@ describe("tide dashboard", () => {
     expect(api.sql.every((q) => q.includes("FROM tide_devices\n"))).toBe(true);
     // A token reaches the page only as a count.
     expect(html).not.toContain("a1".padEnd(16, "0"));
+  });
+
+  test("a page written over an existing file is the owner's only", async () => {
+    const h = await history();
+    const out = join(tempRoot(), "page.html");
+    writeFileSync(out, "old", { mode: 0o644 });
+    const { err, io: streams } = io();
+    expect(await dashboard(["--out", out], { TIDE_DISK_DIR: h.root }, streams)).toBe(0);
+    expect(err).toEqual([]);
+    expect(statSync(out).mode & 0o777).toBe(0o600);
+    expect(readFileSync(out, "utf8")).toContain(h.c.id);
+  });
+
+  test("a pointer that cannot be read writes no page", async () => {
+    const h = await history();
+    const pointer = join(h.root, diskPath("reply/main/1.0.0/ios"));
+    rmSync(pointer);
+    symlinkSync(pointer, pointer); // Opening it fails with ELOOP.
+    const { code, err, html } = await run({ TIDE_DISK_DIR: h.root });
+    expect({ code, html }).toEqual({ code: 1, html: undefined });
+    expect(err).toEqual([`tide: disk bucket ${h.root} failed: ELOOP`]);
+  });
+
+  test("every query and the chart cover the same whole UTC days, ending today", async () => {
+    const h = await history();
+    const api = await startFakeSqlApi();
+    onTestFinished(() => api.close());
+    api.write(check("a1", h.c.id), 1, 48, "tide_devices");
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const { code, err, html } = await run({ TIDE_DISK_DIR: h.root, ...ANALYTICS }, api.origin, [
+      "--window",
+      "3d",
+    ]);
+    expect({ code, err }).toEqual({ code: 0, err: [] });
+    expect(api.sql).toHaveLength(3);
+    for (const q of api.sql) expect(q).toContain(`timestamp >= toDateTime('${day(2)} 00:00:00')`);
+    expect(html).toContain(`<text x="0" y="153">${day(2)}</text>`);
+    expect(html).toContain(`text-anchor="end">${day(0)}</text>`);
+    // A stacked total can count an install under two updates, so it is not called installs.
+    expect(html).toContain("1 on the busiest day, summed over updates");
+    expect(html).toContain("counts under each");
+    expect(html).toContain("Analytics Engine samples");
   });
 
   test("the bin writes the page under the caller's directory and prints its path", async () => {

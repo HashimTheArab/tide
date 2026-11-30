@@ -745,8 +745,8 @@ bucket and no project code, and it opens no file for writing.
 `tide dashboard --out <file.html> [--window <n>d]` writes one page an operator opens in a browser: per channel,
 runtime and platform, every update the bucket's release records and notes name, newest first, with its message, commit,
 time and state, and with the analytics variables of `tide stats` set, installs per day, failures, crashes and patch
-savings from the devices dataset (`TIDE_DEVICES_DATASET`, default `tide_devices`) over the window (default 30d, at
-most 89d). It reads the bucket read-only and writes only the page, mode 0600; it serves nothing, so the page is as
+savings from the devices dataset (`TIDE_DEVICES_DATASET`, default `tide_devices`) over the window: whole UTC days
+ending today (default 30d, at most 89d). It reads the bucket read-only and writes only the page, mode 0600; it serves nothing, so the page is as
 private as the file. It runs no script, loads nothing and holds no install token, only counts. Rollout, rollback and
 republish stay CLI commands.
 
@@ -756,7 +756,8 @@ republish stay CLI commands.
   (`rollback --to`, or a republish of old code), is rolled back; any other replaced one is replaced. Without notes,
   from CLIs before them, only a current `rollBackToEmbedded` marks the update it replaced.
 - **Installs** are distinct install tokens per UTC day, by the channel, runtime, platform and update the check
-  named; IDs that no record names, such as embedded builds, are one row. Failed and crashed count install-days: a
+  named, so an install that ran two updates that day counts under each; IDs that no record names, such as embedded
+  builds, are one row. Analytics Engine samples busy data, so every count can miss rare checks. Failed and crashed count install-days: a
   token that day listed the update as failed, or sent a fatal error while running it. Saved is the stored bytes that
   patch downloads did not send, per launch bundle, shown on each update with that bundle.
 - **Node.** The page lists updates and their state from any bucket; the counts need Analytics Engine, so a Node

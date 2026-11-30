@@ -1,8 +1,14 @@
-import { writeFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 
-import { NO_UPDATE_KEY, UUID, contentKey, diskPath } from "@tide-ota/protocol";
+import {
+  MAX_IDENTITIES_BYTES,
+  NO_UPDATE_KEY,
+  UUID,
+  contentKey,
+  diskPath,
+} from "@tide-ota/protocol";
 
 import type { Bucket } from "./bucket.ts";
 import type { Env } from "./keys.ts";
@@ -13,7 +19,7 @@ import { BucketError } from "./bucket.ts";
 import { member, read } from "./keys.ts";
 import { PublishError, RECORD_PREFIX, readReleaseRecord } from "./publish-record.ts";
 import { SQL_IDENTIFIER, STATS_EXIT, StatsFailure, apiOf, send } from "./stats.ts";
-import { checkPointer, isTime, readRecord } from "./status.ts";
+import { checkPointer, isTime } from "./status.ts";
 import { bucketFromEnv } from "./storage.ts";
 
 export const DASHBOARD_USAGE = "usage: tide dashboard --out <file.html> [--window <n>d]";
@@ -103,13 +109,24 @@ export async function dashboard(
     }
     const api = read(env, "TIDE_ANALYTICS_TOKEN") === undefined ? undefined : apiOf(env);
     const { targets, unreadable } = await history(bucket);
+    const now = new Date(options.now?.() ?? Date.now()).toISOString();
     const metrics =
       api === undefined
         ? undefined
-        : await analytics(api, dataset, days, options.origin ?? "https://api.cloudflare.com");
-    const now = new Date(options.now?.() ?? Date.now()).toISOString();
-    // Owner-only: the page names every update and its message.
-    await writeFile(out, page(targets, metrics, { days, now, unreadable }), { mode: 0o600 });
+        : await analytics(
+            api,
+            dataset,
+            lastDays(days, now),
+            options.origin ?? "https://api.cloudflare.com",
+          );
+    // Owner-only: the page names every update and its message. An existing file keeps its mode, so set it.
+    const file = await open(out, "w", 0o600);
+    try {
+      await file.chmod(0o600);
+      await file.writeFile(page(targets, metrics, { days, now, unreadable }));
+    } finally {
+      await file.close();
+    }
     io.out(out);
     return 0;
   } catch (e) {
@@ -172,7 +189,8 @@ async function history(bucket: Bucket) {
   const pointers = new Map<string, Entry>();
   for (const entry of await bucket.list("reply/")) {
     if (!("key" in entry) || entry.key === NO_UPDATE_KEY) continue;
-    const pointer = await readRecord(bucket, entry.key, checkPointer);
+    const bytes = (await bucket.get(entry.key, MAX_IDENTITIES_BYTES))?.bytes;
+    const pointer = bytes === undefined ? undefined : checkPointer(entry.key, bytes);
     if (pointer === undefined || typeof pointer === "string") unreadable++;
     else pointers.set(entry.key, pointer);
   }
@@ -293,17 +311,17 @@ function statusesOf(events: readonly (Update | Embedded)[], pointer: Entry | und
   );
 }
 
-/** Runs the dashboard's three queries over the devices dataset. */
+/** Runs the dashboard's three queries over the devices dataset, from the start of the first of `days`. */
 async function analytics(
   api: SqlApi,
   dataset: string,
-  days: number,
+  days: readonly string[],
   origin: string,
 ): Promise<Metrics> {
   const query = async (columns: string, where: string, group: string) => {
     const sql = `SELECT ${columns}
 FROM ${dataset}
-WHERE timestamp > NOW() - INTERVAL '${days}' DAY
+WHERE timestamp >= toDateTime('${days[0]} 00:00:00')
   AND ${where}
 GROUP BY ${group}
 LIMIT ${MAX_ROWS + 1}
@@ -311,7 +329,7 @@ FORMAT JSON`;
     const body = await send(`${origin}${api.path}`, api.token, sql, TIMEOUT_MS, MAX_REPLY_BYTES);
     return rowsOf(body);
   };
-  // Distinct tokens are exact: the token is the index, and sampling keeps every index value.
+  // Counts are as sampled: Analytics Engine can drop rows of an index it holds many of.
   const installs = await query(
     "toStartOfDay(timestamp) AS day, blob8 AS channel, blob3 AS runtime, blob2 AS platform, blob4 AS update_id, count(DISTINCT index1) AS installs",
     "blob1 != 'bundle'",
@@ -331,12 +349,10 @@ FORMAT JSON`;
 
   const dayOf = (row: Row) => field(row, "day", DAY).slice(0, 10);
   const byTarget = new Map<string, Map<string, Map<string, number>>>();
-  const seen = new Set<string>();
   for (const row of installs) {
     const target = `reply/${field(row, "channel", NAME)}/${field(row, "runtime", NAME)}/${field(row, "platform", /^(?:ios|android)$/)}`;
     const update = field(row, "update_id", UPDATE_ID);
     const day = dayOf(row);
-    seen.add(day);
     const perUpdate = byTarget.get(target) ?? new Map<string, Map<string, number>>();
     const perDay = perUpdate.get(update) ?? new Map<string, number>();
     perDay.set(day, (perDay.get(day) ?? 0) + count(row, "installs"));
@@ -368,7 +384,7 @@ FORMAT JSON`;
   }
   const sizes = (map: Map<string, Set<string>>) => new Map([...map].map(([k, v]) => [k, v.size]));
   return {
-    days: lastDays(days, seen),
+    days,
     installs: byTarget,
     failed: sizes(failed),
     crashed: sizes(crashed),
@@ -410,10 +426,9 @@ function count(row: Row, name: string): number {
   return n;
 }
 
-/** The window's days, oldest first, ending at the newest day with data, or today. */
-function lastDays(days: number, seen: ReadonlySet<string>): string[] {
-  const newest = [...seen].sort().at(-1) ?? new Date().toISOString().slice(0, 10);
-  const end = Date.parse(`${newest}T00:00:00Z`);
+/** The window's UTC days, oldest first, ending on the day of `now`. */
+function lastDays(days: number, now: string): string[] {
+  const end = Date.parse(`${now.slice(0, 10)}T00:00:00Z`);
   return Array.from({ length: days }, (_, i) =>
     new Date(end - (days - 1 - i) * 86_400_000).toISOString().slice(0, 10),
   );
@@ -442,7 +457,7 @@ function page(
   const notices = [
     metrics === undefined
       ? "No analytics: set TIDE_ANALYTICS_ACCOUNT_ID and TIDE_ANALYTICS_TOKEN to show installs, failures and patch savings. They come from the Workers devices dataset; the Node server records none."
-      : `Installs are unique per day: an install counts once a day, and no one can follow an install across days.`,
+      : "Installs are distinct per UTC day and update: an install that ran two updates in a day counts under each, so a stacked day can count it twice. No one can follow an install across days. Analytics Engine samples busy data, so counts, failures above all, can miss rare checks.",
     ...(metrics?.truncated
       ? ["Some queries returned more than 10,000 rows, so counts are lower bounds."]
       : []),
@@ -573,7 +588,7 @@ function chart(
   return `<figure>
 <svg viewBox="0 0 ${w} ${h + 16}" role="img" aria-label="Installs per day by update">${bars.join("")}
 <text x="0" y="${h + 13}">${esc(days[0] ?? "")}</text><text x="${w}" y="${h + 13}" text-anchor="end">${esc(days.at(-1) ?? "")}</text>
-<text x="${w}" y="11" text-anchor="end">${plural(max, "install")} on the busiest day</text></svg>
+<text x="${w}" y="11" text-anchor="end">${num(max)} on the busiest day, summed over updates</text></svg>
 </figure>`;
 }
 
