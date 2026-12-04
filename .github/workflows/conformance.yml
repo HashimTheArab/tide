@@ -1,6 +1,7 @@
 name: Conformance
 
-# Stock expo-updates release apps on an Android emulator against a local Tide (docs/testing.md, Conformance).
+# Stock expo-updates release apps on an Android emulator, and on an iOS simulator for versions pinned to an older
+# Xcode, against a local Tide (docs/testing.md, Conformance).
 # Nightly and on demand only; the run makes its own signing identities, so it needs no secrets.
 on:
   schedule:
@@ -16,12 +17,13 @@ env:
   AVD: conformance
 
 jobs:
-  # The matrix is the harness's own version table, so a version added there runs here.
+  # The matrices are the harness's own tables, so a version added there runs here.
   versions:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       expo: ${{ steps.table.outputs.expo }}
+      ios: ${{ steps.table.outputs.ios }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,8 +34,10 @@ jobs:
       - id: table
         run: |
           node --input-type=module -e '
-            import { EXPO_VERSIONS } from "./conformance/src/options.ts";
+            import { EXPO_VERSIONS, IOS_XCODE } from "./conformance/src/options.ts";
             console.log("expo=" + JSON.stringify(Object.keys(EXPO_VERSIONS)));
+            const ios = Object.entries(IOS_XCODE).map(([expo, xcode]) => ({ expo, xcode }));
+            console.log("ios=" + JSON.stringify(ios));
           ' >> "$GITHUB_OUTPUT"
 
   android:
@@ -88,3 +92,42 @@ jobs:
         env:
           EXPO: ${{ matrix.expo }}
         run: pnpm conformance --platform android --expo "$EXPO" --avd "$AVD"
+
+  # Versions pinned to an older Xcode than a release Mac's; the harness picks that Xcode beside the image's default.
+  ios:
+    name: iOS, expo-updates ${{ matrix.expo }}
+    needs: versions
+    if: needs.versions.outputs.ios != '[]'
+    runs-on: macos-26
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.versions.outputs.ios) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      # An iPhone on the newest iOS runtime of the pinned Xcode's major; names repeat across runtimes, so the run takes
+      # its UDID.
+      - name: Simulator
+        env:
+          XCODE: ${{ matrix.xcode }}
+        run: |
+          udid=$(xcrun simctl list devices available --json | jq -r --arg ios "SimRuntime.iOS-$XCODE-" '
+            [.devices | to_entries[] | select(.key | contains($ios))]
+            | sort_by(.key | ltrimstr("com.apple.CoreSimulator.") | ltrimstr($ios) | tonumber? // -1)
+            | [.[].value[] | select(.name | startswith("iPhone"))] | last | .udid // empty')
+          test -n "$udid" || { echo "no iOS $XCODE iPhone simulator"; exit 1; }
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
+
+      # Boots the simulator, builds the direct and chained release apps and runs every scenario.
+      - name: Conformance
+        timeout-minutes: 120
+        env:
+          EXPO: ${{ matrix.expo }}
+        run: pnpm conformance --platform ios --expo "$EXPO" --simulator "$SIMULATOR"

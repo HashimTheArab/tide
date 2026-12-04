@@ -10,6 +10,15 @@ export const EXPO_VERSIONS = {
 } as const;
 export type ExpoVersion = keyof typeof EXPO_VERSIONS;
 
+/**
+ * The Xcode major a version's iOS app builds with, the newest found beside the default Xcode; others use the default.
+ * CI runs these versions on a hosted macOS runner.
+ */
+export const IOS_XCODE: Partial<Record<ExpoVersion, number>> = {
+  // iOS 27 enforces the UIScene lifecycle on Xcode 27 builds, and SDK 55's template lacks it.
+  "55": 26,
+};
+
 /** Every scenario, in the order a run takes them. */
 export const SCENARIOS = {
   embedded: "the build runs its embedded update and gets no update",
