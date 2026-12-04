@@ -39,12 +39,12 @@ A failed step stops the release until a fix lands on `main`.
 2. **The Conformance workflow passed on that commit:** the nightly run, or one dispatched on `main` from the Actions
    tab. Both Android jobs and the iOS job for expo-updates 55 (Xcode 26, hosted `macos-26`) pass; each runs every
    scenario.
-3. **iOS conformance for expo-updates 58 passes on a Mac** with Xcode 27, CocoaPods and the Node and pnpm versions in
-   `engines`, at that commit:
+3. **iOS conformance for every version not in `IOS_XCODE` passes on a Mac** with Xcode 27, CocoaPods and the Node
+   and pnpm versions in `engines`, at that commit:
 
    ```sh
    pnpm install
-   pnpm conformance --platform ios --expo 58
+   pnpm conformance --platform ios --expo 58  # One --expo per version not in IOS_XCODE.
    ```
 
    It uses the booted simulator or boots one (`--simulator` picks another), and must print `pass` for every scenario

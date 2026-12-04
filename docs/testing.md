@@ -56,8 +56,8 @@ simulator and two native builds per version. `pnpm conformance --help` lists the
   `leaf-rotation`: it takes an update signed by a new leaf key under the same root.
 - **Android** runs nightly and on demand in `.github/workflows/conformance.yml`: one job per version on a hosted Linux
   runner, with an AVD created in the run and a KVM-accelerated emulator. **iOS** for expo-updates 55 runs in the same
-  workflow on a hosted `macos-26` runner with Xcode 26; expo-updates 58 runs on a Mac with Xcode 27 before each
-  release ([release checklist](release.md)).
+  workflow on a hosted `macos-26` runner with Xcode 26 and an iOS 26 simulator; the other versions run on a Mac with
+  Xcode 27 before each release ([release checklist](release.md)).
 
 ## Packages
 
