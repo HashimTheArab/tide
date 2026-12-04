@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import type { JsonObject } from "@tide-ota/protocol";
@@ -150,9 +150,13 @@ async function run(
   newDirectory(out, "--out");
   if (maps !== undefined) {
     newDirectory(maps, "--source-maps");
-    // On-disk paths, so no symlink or case-folded spelling puts maps where publish reads.
-    if (realpathSync.native(maps).startsWith(realpathSync.native(out) + sep)) {
-      throw new PublishError("--source-maps must be outside --out");
+    // By identity, not spelling: a symlink, case fold or firmlink can name --out another way.
+    const { dev, ino } = statSync(out, { bigint: true });
+    for (let dir = realpathSync.native(maps); dir !== dirname(dir); dir = dirname(dir)) {
+      const at = statSync(dir, { bigint: true });
+      if (at.dev === dev && at.ino === ino) {
+        throw new PublishError("--source-maps must be outside --out");
+      }
     }
   }
   const staging = mkdtempSync(join(tmpdir(), "tide-export-"));

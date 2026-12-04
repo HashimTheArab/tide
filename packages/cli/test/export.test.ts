@@ -880,6 +880,27 @@ describe("--source-maps", () => {
     expect(app.log().some((l) => l.args[0] === "export")).toBe(false);
   });
 
+  // macOS firmlinks give one directory two real paths.
+  test.runIf(existsSync("/System/Volumes/Data"))(
+    "a directory inside --out named through a firmlink is refused before Expo exports",
+    async () => {
+      const { app } = setup();
+      const root = tempRoot();
+      const result = await exportIn(
+        app.root,
+        [
+          "--out",
+          join("/System/Volumes/Data", root, "out"),
+          "--source-maps",
+          join(root, "out", "maps"),
+        ],
+        PATH,
+      );
+      expect(result).toMatchObject({ code: 2, err: ["tide: --source-maps must be outside --out"] });
+      expect(app.log().some((l) => l.args[0] === "export")).toBe(false);
+    },
+  );
+
   test("an Expo export without a map is refused and leaves no tide-export.json", async () => {
     const { app, maps } = setup();
     const result = await exportIn(
