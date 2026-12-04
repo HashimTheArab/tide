@@ -74,6 +74,7 @@ async function served(kind: keyof typeof STORES): Promise<Store> {
 interface Build {
   readonly id?: unknown;
   readonly keys?: readonly unknown[];
+  readonly entries?: readonly object[]; // The manifest's assets, by default one PNG per key.
   readonly files?: Readonly<Record<string, Uint8Array>>; // Paths under the assets directory.
   readonly bundle?: Uint8Array;
 }
@@ -85,6 +86,7 @@ interface Build {
 function build({
   id = ID,
   keys = [PNG_MD5, PNG_MD5, FONT_MD5],
+  entries = keys.map((k) => ({ packagerHash: k, type: "png" })),
   files = { "drawable-mdpi/assets_icon.png": PNG, "raw/assets_font.ttf": FONT },
   bundle = BUNDLE,
 }: Build = {}) {
@@ -96,7 +98,7 @@ function build({
     JSON.stringify({
       id,
       commitTime: 1,
-      assets: keys.map((k) => ({ packagerHash: k, type: "png" })),
+      assets: entries,
     }),
   );
   writeFileSync(join(root, "index.android.bundle"), bundle);
@@ -136,12 +138,13 @@ async function register(
 async function expectedBase(
   assets: readonly BaseAsset[],
   bundle: Uint8Array<ArrayBuffer> = BUNDLE,
+  platform: "ios" | "android" = "android",
 ) {
   return encodeBaseRecord({
     kind: "embedded",
     updateId: ID,
     runtimeVersion: "1.0.0",
-    platform: "android",
+    platform,
     launchAsset: { hash: await sha256Base64Url(bundle) },
     assets,
   });
@@ -151,6 +154,14 @@ const defaultAssets = async () => [
   { key: PNG_MD5, hash: await sha256Base64Url(PNG) },
   { key: FONT_MD5, hash: await sha256Base64Url(FONT) },
 ];
+
+/** An iOS manifest entry the build copies to `assets/icons/<name>.png`. */
+const iosAsset = (packagerHash: string, name: string) => ({
+  packagerHash,
+  type: "png",
+  nsBundleDir: "assets/icons",
+  nsBundleFilename: name,
+});
 
 const bundleKey = async (bytes: Uint8Array<ArrayBuffer> = BUNDLE) =>
   `bundles/${contentKey(await sha256Base64Url(bytes))}`;
@@ -172,6 +183,22 @@ describe("register-build to disk", () => {
       ]),
     );
   });
+
+  // A build disk compares names case-insensitively, so names equal but for case collide too.
+  test.each(["clear-icon", "Clear-Icon"])(
+    "an iOS build that copied two keys to one file name (%s) records only the key whose file it holds",
+    async (name) => {
+      const store = await served("disk");
+      const b = build({
+        entries: [iosAsset(FONT_MD5, "clear-icon"), iosAsset(PNG_MD5, name)],
+        files: { "assets/icons/clear-icon.png": PNG },
+      });
+      expect((await register(args(b, "ios"), store)).code).toBe(0);
+      expect(store.objects().get(baseKey(ID))).toEqual(
+        await expectedBase([{ key: PNG_MD5, hash: await sha256Base64Url(PNG) }], BUNDLE, "ios"),
+      );
+    },
+  );
 
   test("a manifest without assets needs no --assets-dir", async () => {
     const store = await served("disk");
@@ -385,6 +412,30 @@ describe.each(Object.keys(STORES) as (keyof typeof STORES)[])("on %s", (kind) =>
     [
       "an asset with no file",
       () => args(build({ files: { "raw/assets_font.ttf": FONT } })),
+      `no file in --assets-dir has the MD5 ${PNG_MD5}`,
+    ],
+    [
+      "an iOS asset with no file whose file name no found asset shares",
+      () =>
+        args(
+          build({
+            entries: [iosAsset(PNG_MD5, "clear-icon"), iosAsset(FONT_MD5, "close-icon")],
+            files: { "assets/icons/clear-icon.png": PNG },
+          }),
+          "ios",
+        ),
+      `no file in --assets-dir has the MD5 ${FONT_MD5}`,
+    ],
+    [
+      "an iOS pair copied to one file name when neither key has a file",
+      () =>
+        args(
+          build({
+            entries: [iosAsset(PNG_MD5, "clear-icon"), iosAsset(FONT_MD5, "clear-icon")],
+            files: { "assets/icons/clear-icon.png": utf8("re-encoded") },
+          }),
+          "ios",
+        ),
       `no file in --assets-dir has the MD5 ${PNG_MD5}`,
     ],
     [

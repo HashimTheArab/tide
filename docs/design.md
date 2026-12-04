@@ -636,11 +636,17 @@ before it ships. Exit codes as publish; stdout `bases/<id> bundles/<64 hex>`.
   skipped) is MD5-hashed, and the file matching each key gives its SHA-256. Files are found by content, never by
   location, since packaging may re-encode them; two files with one MD5 and different bytes refuse.
   `--assets-dir` is required only when the manifest lists assets.
+- An iOS build copies each asset to `<nsBundleDir>/<nsBundleFilename>.<type>`, and two keys can name one file (a
+  package shipping `icon.png` and `icon@1x.png`; names compared case-insensitively), so one copy overwrites the other.
+  A key with no file is left out of the record when another key sharing its file name has one. The device resolves
+  both keys to that file, but recording its hash under the lost key would refuse every publish that ships the asset;
+  a client that copies embedded assets into its cache may reuse those bytes for that key, as the store build shows.
 - **Refused before any write** (exit 2): a missing or repeated option or a positional; a bad runtime or platform;
   a missing or invalid build pin; a bucket with no `reply/no-update` or none of this identity; a runtime and platform
   another keyid's pointer holds;
-  an ID that is not a lowercase UUID; an unreadable input; an asset key with no matching file; an asset key that a
-  release record or another registered build records with another SHA-256; and a `bases/<id>` holding other bytes.
+  an ID that is not a lowercase UUID; an unreadable input; an asset key with no matching file that is not left out
+  as above; an asset key that a release record or another registered build records with another SHA-256; and a
+  `bases/<id>` holding other bytes.
 - **Writes**: `bundles/<hex>` put-if-absent (immutable, `application/javascript`), then `bases/<id>` put-if-absent.
   A lost base create succeeds only if the stored bytes are identical. Re-running with identical inputs writes nothing
   and exits 0. An unknown outcome exits 1, and the retry starts from the bucket (One writer at a time).
