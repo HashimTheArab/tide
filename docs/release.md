@@ -44,7 +44,8 @@ A failed step stops the release until a fix lands on `main`.
 
    ```sh
    pnpm install
-   pnpm conformance --platform ios --expo 58  # One --expo per version not in IOS_XCODE.
+   # One --expo per version not in IOS_XCODE.
+   pnpm conformance --platform ios --expo 58
    ```
 
    It uses the booted simulator or boots one (`--simulator` picks another), and must print `pass` for every scenario
