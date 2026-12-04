@@ -55,11 +55,11 @@ async function prepare(
   const identity = await buildIdentity(env, now());
   const bucket = bucketFromEnv(env);
 
-  const { id, key, keys } = readManifest(resolve(cwd, given.manifest));
+  const { id, key, assets: listed } = readManifest(resolve(cwd, given.manifest));
   const bundle = readRegular(resolve(cwd, given.bundle), Infinity, "--bundle");
   const launch = await sha256Base64Url(bundle);
   const assets = await embeddedAssets(
-    keys,
+    listed,
     given.assetsDir === undefined ? undefined : resolve(cwd, given.assetsDir),
   );
   const record = encodeBaseRecord({
@@ -135,8 +135,13 @@ function parse(args: readonly string[]) {
   };
 }
 
-/** Returns the embedded update ID, its base record key and each asset's key from a build's `app.manifest`. */
-function readManifest(path: string): { id: string; key: string; keys: string[] } {
+interface ListedAsset {
+  readonly key: string;
+  readonly file: string | undefined; // Where an iOS build copies it, case-folded as the build disk compares names.
+}
+
+/** Returns the embedded update ID, its base record key and each asset from a build's `app.manifest`. */
+function readManifest(path: string): { id: string; key: string; assets: ListedAsset[] } {
   let manifest: unknown;
   try {
     manifest = JSON.parse(utf8.decode(readRegular(path, MANIFEST_LIMIT, "--manifest")));
@@ -154,25 +159,30 @@ function readManifest(path: string): { id: string; key: string; keys: string[] }
   }
   const assets = member(manifest, "assets");
   if (!Array.isArray(assets)) throw new PublishError("the manifest's assets is not an array");
-  const keys = (assets as unknown[]).map((a, i) => {
+  const listed = (assets as unknown[]).map((a, i) => {
     const key = member(a, "packagerHash");
     if (typeof key !== "string" || !MD5.test(key)) {
       throw new PublishError(`the manifest's assets[${i}].packagerHash is not 32 lowercase hex`);
     }
-    return key;
+    const dir = member(a, "nsBundleDir") ?? "";
+    const name = member(a, "nsBundleFilename");
+    const type = member(a, "type");
+    const ios = typeof dir === "string" && typeof name === "string" && typeof type === "string";
+    return { key, file: ios ? `${dir}/${name}.${type}`.toLowerCase() : undefined };
   });
-  return { id, key, keys };
+  return { id, key, assets: listed };
 }
 
 /**
  * Returns each key with the SHA-256 of the file under `dir` whose MD5 it is. Files are found by content, never by
- * location, since a packaged copy may be re-encoded; symlinks and special files are skipped.
+ * location, since a packaged copy may be re-encoded; symlinks and special files are skipped. A key is left out when
+ * another key the iOS build copies to the same file has one: that copy overwrote its file, so the build holds none.
  */
 async function embeddedAssets(
-  keys: readonly string[],
+  listed: readonly ListedAsset[],
   dir: string | undefined,
 ): Promise<BaseAsset[]> {
-  if (keys.length === 0) return [];
+  if (listed.length === 0) return [];
   if (dir === undefined) throw new PublishError("the manifest lists assets: give --assets-dir");
   const byMd5 = new Map<string, string>();
   const walk = async (rel: string) => {
@@ -198,9 +208,11 @@ async function embeddedAssets(
     }
   };
   await walk("");
-  return keys.map((key) => {
+  const copied = new Set(listed.filter((a) => byMd5.has(a.key)).map((a) => a.file));
+  return listed.flatMap(({ key, file }) => {
     const hash = byMd5.get(key);
-    if (hash === undefined) throw new PublishError(`no file in --assets-dir has the MD5 ${key}`);
-    return { key, hash };
+    if (hash !== undefined) return [{ key, hash }];
+    if (file !== undefined && copied.has(file)) return [];
+    throw new PublishError(`no file in --assets-dir has the MD5 ${key}`);
   });
 }
