@@ -864,6 +864,22 @@ describe("--source-maps", () => {
     expect(app.log().some((l) => l.args[0] === "export")).toBe(false);
   });
 
+  // Inside --out where the volume folds case; a missing directory elsewhere.
+  test("a directory inside --out spelled in other case is refused before Expo exports", async () => {
+    const { app } = setup();
+    const root = tempRoot();
+    const result = await exportIn(
+      app.root,
+      ["--out", join(root, "out"), "--source-maps", join(root, "OUT", "maps")],
+      PATH,
+    );
+    expect(result).toMatchObject({
+      code: 2,
+      err: [expect.stringMatching(/^tide: --source-maps /)],
+    });
+    expect(app.log().some((l) => l.args[0] === "export")).toBe(false);
+  });
+
   test("an Expo export without a map is refused and leaves no tide-export.json", async () => {
     const { app, maps } = setup();
     const result = await exportIn(

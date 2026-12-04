@@ -150,8 +150,8 @@ async function run(
   newDirectory(out, "--out");
   if (maps !== undefined) {
     newDirectory(maps, "--source-maps");
-    // Real paths, so no symlink puts maps where publish reads.
-    if (realpathSync(maps).startsWith(realpathSync(out) + sep)) {
+    // On-disk paths, so no symlink or case-folded spelling puts maps where publish reads.
+    if (realpathSync.native(maps).startsWith(realpathSync.native(out) + sep)) {
       throw new PublishError("--source-maps must be outside --out");
     }
   }
