@@ -150,6 +150,7 @@ export async function buildIos(
   const utf8 = "en_US.UTF-8";
   const step = await prebuild(stack, app, marker, { LANG: utf8, LC_ALL: utf8 });
   const ios = join(app.dir, "ios");
+  raisePodTargets(join(ios, "Podfile"));
   await step("pod", ["install"], ios);
   const workspace = only(ios, ".xcworkspace");
   const derived = join(app.dir, "derived");
@@ -192,6 +193,27 @@ async function prebuild(stack: Stack, app: App, marker: string, env: Record<stri
     "--no-install",
   ]);
   return step;
+}
+
+const POST_INSTALL = "post_install do |installer|";
+// Covers resource bundle targets too, which React Native's own post_install leaves at their pod's iOS version.
+const RAISE_POD_TARGETS = `
+    app_min = installer.aggregate_targets.map { |t| Gem::Version.new(t.platform.deployment_target.to_s) }.max
+    installer.pods_project.targets.each do |target|
+      target.build_configurations.each do |config|
+        v = config.build_settings['IPHONEOS_DEPLOYMENT_TARGET']
+        config.build_settings['IPHONEOS_DEPLOYMENT_TARGET'] = app_min.to_s if v && Gem::Version.new(v) < app_min
+      end
+    end`;
+
+/**
+ * Makes the Podfile's post_install raise each pod target below the app's iOS minimum to it, never lowering one:
+ * Xcode 27 rejects the iOS 12 that some older pods still declare.
+ */
+export function raisePodTargets(podfile: string): void {
+  const text = readFileSync(podfile, "utf8");
+  if (!text.includes(POST_INSTALL)) throw new Error(`${podfile} has no ${POST_INSTALL} block`);
+  writeFileSync(podfile, text.replace(POST_INSTALL, `${POST_INSTALL}${RAISE_POD_TARGETS}`));
 }
 
 /** Returns the one entry of `dir` whose name ends with `suffix`. */

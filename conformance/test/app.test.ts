@@ -1,9 +1,10 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 
-import { materialise, writeMarker } from "../src/app.ts";
+import { materialise, raisePodTargets, writeMarker } from "../src/app.ts";
 import { EXPO_VERSIONS, PLATFORMS } from "../src/options.ts";
 import { withStack } from "../src/stack.ts";
 
@@ -105,4 +106,27 @@ describe("the conformance app", () => {
       }
     },
   );
+
+  test("the Podfile hook raises pod targets below the app's minimum to it and lowers none", async () => {
+    await withStack((stack) => {
+      const podfile = join(stack.dir, "Podfile");
+      writeFileSync(podfile, "post_install do |installer|\n  $kept = true\nend\n");
+      raisePodTargets(podfile);
+      // Runs the hook as CocoaPods would, on stand-ins for the installer's targets.
+      const run = `
+        S = Struct.new(:build_settings, :build_configurations, :platform, :deployment_target, :targets)
+        def post_install(&hook); $hook = hook; end
+        load ARGV[0]
+        configs = ["12.0", "15.1", "16.4", nil].map { |v| S.new(v ? { "IPHONEOS_DEPLOYMENT_TARGET" => v } : {}) }
+        app = S.new(nil, nil, S.new(nil, nil, nil, "15.1"))
+        $hook.call(Struct.new(:aggregate_targets, :pods_project).new([app], S.new(nil, nil, nil, nil, [S.new(nil, configs)])))
+        p [configs.map { |c| c.build_settings["IPHONEOS_DEPLOYMENT_TARGET"] }, $kept]`;
+      expect(execFileSync("ruby", ["-e", run, podfile], { encoding: "utf8" })).toBe(
+        '[["15.1", "15.1", "16.4", nil], true]\n',
+      );
+      writeFileSync(podfile, "target 'App' do\nend\n");
+      expect(() => raisePodTargets(podfile)).toThrow(/post_install/);
+      return Promise.resolve();
+    });
+  });
 });
