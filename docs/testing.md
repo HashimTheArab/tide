@@ -1,6 +1,6 @@
 ---
 status: decided
-updated: 2026-11-23
+updated: 2026-12-04
 ---
 
 # Testing standard
@@ -44,7 +44,9 @@ simulator and two native builds per version. `pnpm conformance --help` lists the
   bucket, server and channel. The chained build's writers sign with a leaf that `tide certificate` issues under an
   intermediate. Every `/manifest` request must expect its build's keyid, and every reply verify under its certificate.
 - **Versions:** the oldest expo-updates line with bsdiff support (opt-in, which the app enables) and the latest
-  stable. `conformance/apps/sdk-<n>` pins each.
+  stable. `conformance/apps/sdk-<n>` pins each. SDK 55's iOS app builds with Xcode 26 (`IOS_XCODE` in
+  `conformance/src/options.ts`): iOS 27 enforces the UIScene lifecycle on apps built with Xcode 27, and SDK 55's
+  template lacks it. Revisit when Apple requires the iOS 27 SDK for uploads, in April 2027.
 - **Scenarios:** the embedded build gets no update; a first update downloads the full bundle because no patch exists;
   a patch from the running OTA update; a tampered patch falls back to the full bundle; a rollback returns to the
   embedded update; a patch from the embedded bundle; an update delta-compiled against the embedded bundle
@@ -53,8 +55,9 @@ simulator and two native builds per version. `pnpm conformance --help` lists the
   and each build runs only its own updates; `chain-patch`: a patch on the chained build; `chain-rollback`: its rollback;
   `leaf-rotation`: it takes an update signed by a new leaf key under the same root.
 - **Android** runs nightly and on demand in `.github/workflows/conformance.yml`: one job per version on a hosted Linux
-  runner, with an AVD created in the run and a KVM-accelerated emulator. **iOS** runs on a Mac before each release
-  ([release checklist](release.md)).
+  runner, with an AVD created in the run and a KVM-accelerated emulator. **iOS** for expo-updates 55 runs in the same
+  workflow on a hosted `macos-26` runner with Xcode 26; expo-updates 58 runs on a Mac with Xcode 27 before each
+  release ([release checklist](release.md)).
 
 ## Packages
 

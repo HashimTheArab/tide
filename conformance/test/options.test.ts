@@ -238,12 +238,23 @@ esac
     expect(result.tmpEntries).toEqual([]);
   });
 
-  test("a version whose Xcode build fails prints a line per scenario, the next still builds, and the booted simulator stays booted", async () => {
+  test("a version whose Xcode build fails prints a line per scenario, the next still builds, each with its Xcode, and the booted simulator stays booted", async () => {
     const fake = fakeXcrun([{ udid: "A1", name: "iPhone", state: "Booted" }]);
     const bin = join(fake.dir, "bin");
     const tool = join(fake.dir, "tool");
     const buildLog = join(fake.dir, "xcodebuild.log");
     const podLog = join(fake.dir, "pod.log");
+    const xcodes = join(fake.dir, "Applications");
+    const xcode = (name: string, version: string) => {
+      mkdirSync(join(xcodes, name, "Contents"), { recursive: true });
+      writeFileSync(
+        join(xcodes, name, "Contents", "version.plist"),
+        `<plist><dict><key>CFBundleShortVersionString</key>\n\t<string>${version}</string></dict></plist>`,
+      );
+    };
+    xcode("Xcode.app", "27.2");
+    xcode("Xcode_26.4.app", "26.4");
+    xcode("Xcode_26.10.app", "26.10");
     // npm ci links in expo, whose prebuild writes a workspace; xcodebuild fails in the 55 app and builds no .app in the
     // 58. All are links to one script, since macOS checks each new executable on its first run, which is slow.
     writeFileSync(
@@ -253,20 +264,24 @@ case "$(basename "$0")" in
 npm) mkdir -p node_modules/.bin && ln -s '${tool}' node_modules/.bin/expo ;;
 expo) mkdir -p ios/App.xcworkspace ;;
 pod) echo "$LANG $LC_ALL" >> "$POD_LOG" ;;
-xcodebuild) echo "$(pwd) $*" >> "$BUILD_LOG"
+xcode-select) echo '${xcodes}/Xcode.app/Contents/Developer' ;;
+xcodebuild) echo "$(pwd) \${DEVELOPER_DIR:-default} $*" >> "$BUILD_LOG"
   case "$(pwd)" in */app-55) echo "** BUILD FAILED **"; exit 65;; esac
   mkdir -p derived/Build/Products/Release-iphonesimulator ;;
 esac
 `,
     );
     chmodSync(tool, 0o755);
-    for (const name of ["npm", "pod", "xcodebuild"]) symlinkSync(tool, join(bin, name));
-    const result = await conformance(["--platform", "ios"], {
+    for (const name of ["npm", "pod", "xcode-select", "xcodebuild"]) {
+      symlinkSync(tool, join(bin, name));
+    }
+    const env = {
       PATH: `${bin}:${process.env.PATH ?? ""}`,
       BUILD_LOG: buildLog,
       POD_LOG: podLog,
       LC_ALL: "C",
-    });
+    };
+    const result = await conformance(["--platform", "ios"], env);
     expect(result.code).toBe(1);
     const lines = result.stdout.trimEnd().split("\n");
     expect(lines.slice(0, ALL_SCENARIOS.length)).toEqual(
@@ -279,7 +294,7 @@ esac
       ALL_SCENARIOS.map((s) => `ios expo-updates 58 ${s}: fail: not run: ${noApp}`),
     );
     expect(result.stderr).toContain("** BUILD FAILED **");
-    // Each build runs in its app dir, for the simulator's own architecture and without signing.
+    // Each build runs in its app dir with its Xcode (55 the newest 26), for the simulator's architecture, unsigned.
     expect(
       readFileSync(buildLog, "utf8")
         .trimEnd()
@@ -288,7 +303,8 @@ esac
     ).toEqual(
       ["55", "58"].map((v) =>
         [
-          `app-${v} build -workspace app-${v}/ios/App.xcworkspace -scheme App`,
+          `app-${v} ${v === "55" ? `${xcodes}/Xcode_26.10.app/Contents/Developer` : "default"}`,
+          `build -workspace app-${v}/ios/App.xcworkspace -scheme App`,
           `-configuration Release -destination id=A1 -derivedDataPath app-${v}/derived`,
           "ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO",
         ].join(" "),
@@ -300,5 +316,15 @@ esac
     expect(fake.calls().filter(([c]) => c === "boot" || c === "shutdown")).toEqual([]);
     expect(fake.stream().ended).toBe(true);
     expect(result.tmpEntries).toEqual([]);
+
+    // Without an Xcode 26, the 55 app fails before it builds anything.
+    for (const name of ["Xcode_26.4.app", "Xcode_26.10.app"])
+      rmSync(join(xcodes, name), { recursive: true });
+    const missing = await conformance(["--platform", "ios", "--expo", "55"], env);
+    expect(missing.code).toBe(1);
+    const none = `expo-updates 55 builds for iOS with Xcode 26, and ${xcodes} has none (found Xcode.app 27.2)`;
+    expect(missing.stdout).toBe(
+      ALL_SCENARIOS.map((s) => `ios expo-updates 55 ${s}: fail: not run: ${none}\n`).join(""),
+    );
   });
 });

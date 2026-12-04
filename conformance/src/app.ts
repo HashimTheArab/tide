@@ -10,12 +10,14 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { ExpoVersion, Platform } from "./options.ts";
 import type { Identity, Stack } from "./stack.ts";
 import type { TideCli } from "./tide-cli.ts";
+import { tool } from "./device.ts";
+import { IOS_XCODE } from "./options.ts";
 import { hostEnv, tail } from "./stack.ts";
 
 const APPS = fileURLToPath(new URL("../apps/", import.meta.url));
@@ -148,7 +150,8 @@ export async function buildIos(
 ): Promise<Build> {
   // CocoaPods refuses to run without a UTF-8 locale; LC_ALL overrides one the caller set.
   const utf8 = "en_US.UTF-8";
-  const step = await prebuild(stack, app, marker, { LANG: utf8, LC_ALL: utf8 });
+  const xcode = await developerDir(app.version);
+  const step = await prebuild(stack, app, marker, { LANG: utf8, LC_ALL: utf8, ...xcode });
   const ios = join(app.dir, "ios");
   await step("pod", ["install"], ios);
   const workspace = only(ios, ".xcworkspace");
@@ -192,6 +195,41 @@ async function prebuild(stack: Stack, app: App, marker: string, env: Record<stri
     "--no-install",
   ]);
   return step;
+}
+
+/**
+ * Returns DEVELOPER_DIR for the newest Xcode of `version`'s pinned major beside the default Xcode, or nothing when
+ * the version has no pin; throws when none is installed.
+ */
+async function developerDir(version: ExpoVersion): Promise<Record<string, string>> {
+  const major = IOS_XCODE[version];
+  if (major === undefined) return {};
+  // xcode-select prints <dir>/<Xcode>.app/Contents/Developer.
+  const dir = dirname(dirname(dirname((await tool("xcode-select", ["-p"])).trim())));
+  const xcodes = readdirSync(dir)
+    .filter((name) => /^Xcode.*\.app$/.test(name))
+    .map((name) => ({ name, version: xcodeVersion(join(dir, name)) }));
+  const [newest] = xcodes
+    .filter((x) => x.version.split(".")[0] === String(major))
+    .sort((a, b) => b.version.localeCompare(a.version, "en", { numeric: true }));
+  if (newest === undefined) {
+    const found = xcodes.map((x) => `${x.name} ${x.version}`).join(", ") || "none";
+    throw new Error(
+      `expo-updates ${version} builds for iOS with Xcode ${major}, and ${dir} has none (found ${found})`,
+    );
+  }
+  return { DEVELOPER_DIR: join(dir, newest.name, "Contents", "Developer") };
+}
+
+/** Returns the version of the Xcode at `app`, or "unknown". */
+function xcodeVersion(app: string): string {
+  const plist = join(app, "Contents", "version.plist");
+  if (!existsSync(plist)) return "unknown";
+  const text = readFileSync(plist, "utf8");
+  return (
+    /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/.exec(text)?.[1] ??
+    "unknown"
+  );
 }
 
 /** Returns the one entry of `dir` whose name ends with `suffix`. */
