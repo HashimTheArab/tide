@@ -32,6 +32,7 @@ interface ExportedAsset extends ExportedFile {
 
 export interface ExportedPlatform {
   readonly bundle: ExportedFile;
+  readonly bundlePath: string; // As metadata.json names it.
   readonly assets: readonly ExportedAsset[];
 }
 
@@ -216,7 +217,8 @@ export async function readExport<T extends { readonly platform: Platform }>(
     if (entry === undefined)
       throw new PublishError(`export has no ${platform} bundle: ${at} is missing`);
     if (!Array.isArray(list)) throw new PublishError(`export ${at}.assets is not an array`);
-    const bundle = await file(member(entry, "bundle"), `${at}.bundle`);
+    const bundlePath = member(entry, "bundle");
+    const bundle = await file(bundlePath, `${at}.bundle`);
     const assets = new Map<string, ExportedAsset>();
     for (const [i, item] of (list as unknown[]).entries()) {
       const name = `${at}.assets[${i}]`;
@@ -247,7 +249,12 @@ export async function readExport<T extends { readonly platform: Platform }>(
         throw new PublishError(`export ${name} lists key ${key} for two different files`);
       }
     }
-    result.push({ ...target, bundle, assets: [...assets.values()] });
+    result.push({
+      ...target,
+      bundle,
+      bundlePath: bundlePath as string,
+      assets: [...assets.values()],
+    });
   }
   return { platforms: result, files };
 }

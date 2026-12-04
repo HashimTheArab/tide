@@ -1,6 +1,7 @@
 // Stands in for an app's hermesc, which Tide runs but does not ship.
 // Usage, through the shim `installFakeHermes` writes: node fake-hermesc.ts <log> <hermesc args...>
 // Each run appends {args, cwd, env} as one JSON line to <log>. `-version` prints FAKE_VERSION; a compile writes fakeHbc.
+// Without `-output-source-map` the debug info stays in the bytecode, so the two compiles of one JS differ, as hermesc's do.
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -38,9 +39,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const out = args[args.indexOf("-out") + 1] ?? "";
     const input = args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-out") ?? "";
     const base = args.find((a) => a.startsWith("-base-bytecode="))?.slice("-base-bytecode=".length);
-    writeFileSync(
-      out,
-      fakeHbc(readFileSync(input), base === undefined ? undefined : readFileSync(base)),
-    );
+    const mapped = args.includes("-output-source-map");
+    const js = Buffer.concat([readFileSync(input), Buffer.from(mapped ? "" : "\n// debug info")]);
+    writeFileSync(out, fakeHbc(js, base === undefined ? undefined : readFileSync(base)));
+    if (mapped) writeFileSync(`${out}.map`, "{}");
   }
 }

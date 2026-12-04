@@ -1,6 +1,6 @@
 ---
 status: draft
-updated: 2026-11-23
+updated: 2026-12-04
 ---
 
 # Design
@@ -390,7 +390,7 @@ stored field are never printed.
 same user, so no environment allowlist would protect a writer that ran Expo.
 
 `tide export --out <dir> [--platform ios|android]... [--runtime-version <v>] [--project-root <dir>]
-[--pass-env <name>]... [--base-bytecode <platform>=<file>]` writes the export directory `publish --from` reads. `--out` and `--project-root` resolve
+[--pass-env <name>]... [--base-bytecode <platform>=<file>] [--source-maps <dir>]` writes the export directory `publish --from` reads. `--out` and `--project-root` resolve
 against the caller's directory; `--out` must not exist. Platforms default to both. Exit 0, or 2 on any refusal or
 tool failure; stdout has one `<platform> <runtimeVersion>` line per platform.
 
@@ -403,9 +403,11 @@ tool failure; stdout has one `<platform> <runtimeVersion>` line per platform.
 2. `expo config --type public --json` (an object) and each platform's runtime: `expo-updates
    runtimeversion:resolve --platform <p>` (every Expo policy, resolved by Expo) unless `--runtime-version` is given.
    A runtime must be a string the reply key grammar accepts.
-3. `expo export --output-dir <staging> --platform <p>...` into a temporary directory, read as `publish` reads an
-   export (below). Only `metadata.json` and the files it names for the selected platforms are copied to
-   `<dir>/dist/`: Expo also copies the project's `public/` folder into its output.
+3. `expo export --output-dir <staging> --source-maps --platform <p>...` into a temporary directory, read as `publish`
+   reads an export (below). Only `metadata.json` and the files it names for the selected platforms are copied to
+   `<dir>/dist/`: Expo also copies the project's `public/` folder into its output. Maps are always built, as a store
+   build's are, so `--source-maps` changes no published byte; it copies each launch bundle and its `.map` to that new
+   directory outside `--out`, for an error reporter's upload. Maps hold the app's source and are never published.
 4. `tide-export.json`, at most 16 MiB, written under a temporary name and renamed last, so a failed export leaves no
    file a writer reads:
 

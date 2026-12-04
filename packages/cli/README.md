@@ -27,6 +27,9 @@ each platform on its own, and do this for every update of that runtime version. 
 from react-native and hermes-compiler, so it refuses `--pass-env REACT_NATIVE_OVERRIDE_HERMES_DIR`
 ([publishing](https://github.com/HashimTheArab/tide/blob/main/docs/deploy.md#delta-compiles)).
 
+`tide export --source-maps <dir>` also writes each launch bundle and its source map to `<dir>`, outside `--out`, for
+an error reporter such as Sentry to upload. The published files are the same with or without it.
+
 ## Certificate
 
 Your app trusts one code-signing certificate. `tide certificate --common-name <name> --validity-years <n>` makes it
