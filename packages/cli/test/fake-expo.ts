@@ -2,7 +2,9 @@
 // Usage, through the shims a test writes into node_modules/.bin: node fake-expo.ts <expo|expo-updates> <args...>
 // Each run appends {tool, args, env} as one JSON line to fake-expo.log in its working directory, the project root.
 // `export` compiles each platform's JS (`// <platform>` and the project's app.js) with the hermesc Expo would find.
+// With `--source-maps` it writes `<bundle>.map` beside each bundle, as Expo does, unless FAKE_EXPO_NO_MAPS is set.
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   appendFileSync,
   cpSync,
@@ -41,8 +43,19 @@ if (tool === "expo" && args[0] === "export") {
   }
   writeFileSync(join(out, "metadata.json"), JSON.stringify(metadata));
   const hermesc = hermescPath();
+  const maps = args.includes("--source-maps") && process.env.FAKE_EXPO_NO_MAPS === undefined;
   for (const [platform, { bundle }] of Object.entries(metadata.fileMetadata)) {
-    if (hermesc !== undefined) writeFileSync(join(out, bundle), compile(hermesc, platform));
+    if (hermesc !== undefined) writeFileSync(join(out, bundle), compile(hermesc, platform, maps));
+    if (maps) {
+      const debugId = createHash("sha256").update(bundle).digest("hex").slice(0, 32);
+      const map = {
+        version: 3,
+        sources: ["index.js"],
+        sourcesContent: [source(platform)],
+        debugId,
+      };
+      writeFileSync(join(out, `${bundle}.map`), JSON.stringify(map));
+    }
   }
   if (existsSync(join(cwd, "public"))) cpSync(join(cwd, "public"), out, { recursive: true });
   writeFileSync(join(out, "unreferenced.txt"), "not named by metadata.json\n");
@@ -103,16 +116,19 @@ function hermescPath(): string | undefined {
   return found;
 }
 
+/** The platform's JS: `// <platform>` and the project's app.js. */
+function source(platform: string): string {
+  const app = join(cwd, "app.js");
+  return `// ${platform}\n${existsSync(app) ? readFileSync(app, "utf8") : ""}`;
+}
+
 /** Compiles the platform's JS as exportHermes.js does: in a temporary directory, with Expo's arguments. */
-function compile(hermesc: string, platform: string): Buffer {
+function compile(hermesc: string, platform: string, maps: boolean): Buffer {
   const dir = mkdtempSync(join(tmpdir(), "expo-bundler-"));
   try {
-    const app = join(cwd, "app.js");
-    writeFileSync(
-      join(dir, "index.js"),
-      `// ${platform}\n${existsSync(app) ? readFileSync(app, "utf8") : ""}`,
-    );
+    writeFileSync(join(dir, "index.js"), source(platform));
     const args = ["-emit-binary", "-out", join(dir, "index.hbc"), join(dir, "index.js"), "-O"];
+    if (maps) args.push("-output-source-map");
     const { status } = spawnSync(hermesc, args, { stdio: "inherit" });
     if (status !== 0) throw new Error(`hermesc exited ${status}`);
     return readFileSync(join(dir, "index.hbc"));

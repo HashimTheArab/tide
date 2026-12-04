@@ -126,7 +126,7 @@ describe("the export directory", () => {
     const outputDir = exported?.args[exported.args.indexOf("--output-dir") + 1] ?? "";
     expect(outputDir.startsWith("/")).toBe(true);
     expect(relative(cwd, outputDir).startsWith("..")).toBe(true); // Staged elsewhere, never in --out.
-    expect(exported?.args.slice(3)).toEqual(["--platform", "android"]);
+    expect(exported?.args.slice(3)).toEqual(["--source-maps", "--platform", "android"]);
   });
 });
 
@@ -483,6 +483,7 @@ describe("--base-bytecode", () => {
     expect.stringMatching(/\/index\.hbc$/),
     expect.stringMatching(/\/index\.js$/),
     "-O",
+    "-output-source-map",
   ];
   const DELTA_COMPILE = [
     ...EXPO_COMPILE,
@@ -798,5 +799,82 @@ describe("--base-bytecode", () => {
       const applied = new Uint8Array(applyBsdiff(base, patch ?? new Uint8Array(), target.length));
       expect(await hex(applied)).toBe(await hex(target));
     }
+  });
+});
+
+describe("--source-maps", () => {
+  const BUNDLES = [
+    "_expo/static/js/android/index-android.hbc",
+    "_expo/static/js/ios/index-ios.hbc",
+  ];
+
+  /** A hermes project and a new --source-maps path. */
+  const setup = () => {
+    const app = project();
+    installFakeHermes(app.root);
+    writeFileSync(join(app.root, "app.js"), "const source = 1;");
+    return { app, maps: join(tempRoot(), "maps") };
+  };
+
+  test.each<[string, (base: string) => string[]]>([
+    ["a plain export", () => []],
+    ["a delta compile", (base) => ["--platform", "android", "--base-bytecode", `android=${base}`]],
+  ])(
+    "%s publishes the same bytes with it; each bundle and its map land only there",
+    async (_, extra) => {
+      const { app, maps } = setup();
+      const base = join(tempRoot(), "base.hbc");
+      writeFileSync(base, fakeHbc(utf8("// android\nembedded")));
+      const plain = await exportIn(app.root, extra(base), PATH);
+      const mapped = await exportIn(app.root, [...extra(base), "--source-maps", maps], PATH);
+      expect(mapped).toMatchObject({ code: 0, out: plain.out, err: [] });
+      expect(tree(mapped.dir)).toEqual(tree(plain.dir));
+      const bundles = extra(base).length === 0 ? BUNDLES : BUNDLES.slice(0, 1);
+      expect(files(maps)).toEqual(bundles.flatMap((b) => [b, `${b}.map`]).sort());
+      for (const bundle of bundles) {
+        expect(readFileSync(join(maps, bundle))).toEqual(
+          readFileSync(join(mapped.dir, "dist", bundle)),
+        );
+        const map = JSON.parse(readFileSync(join(maps, `${bundle}.map`), "utf8")) as {
+          sourcesContent: string[];
+        };
+        expect(map.sourcesContent[0]).toMatch(/const source = 1;$/);
+      }
+    },
+  );
+
+  test.each<[string, (out: string, maps: string) => string]>([
+    ["an existing directory", (_, maps) => (mkdirSync(maps), maps)],
+    ["a directory inside --out", (out) => join(out, "maps")],
+    [
+      "a directory inside --out through a symlink",
+      (out, maps) => (symlinkSync(out, maps), join(maps, "inside")),
+    ],
+  ])("%s is refused before Expo exports", async (_, at) => {
+    const { app, maps } = setup();
+    const out = join(tempRoot(), "out");
+    const path = at(out, maps);
+    const result = await exportIn(app.root, ["--out", out, "--source-maps", path], PATH);
+    expect(result.code).toBe(2);
+    expect(result.err).toEqual([
+      path === maps
+        ? "tide: --source-maps already exists: give a new directory"
+        : "tide: --source-maps must be outside --out",
+    ]);
+    expect(app.log().some((l) => l.args[0] === "export")).toBe(false);
+  });
+
+  test("an Expo export without a map is refused and leaves no tide-export.json", async () => {
+    const { app, maps } = setup();
+    const result = await exportIn(
+      app.root,
+      ["--pass-env", "FAKE_EXPO_NO_MAPS", "--source-maps", maps],
+      { ...PATH, FAKE_EXPO_NO_MAPS: "1" },
+    );
+    expect(result).toMatchObject({
+      code: 2,
+      err: ["tide: the ios source map is missing or unreadable"],
+    });
+    expect(existsSync(join(result.dir, "tide-export.json"))).toBe(false);
   });
 });

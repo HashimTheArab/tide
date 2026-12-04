@@ -1,6 +1,6 @@
 ---
 status: decided
-updated: 2026-11-22
+updated: 2026-12-04
 ---
 
 # 0002 Hermes delta compiles
@@ -95,7 +95,8 @@ Raw results, bundle sizes, gzip-9 sizes, keep outcomes and the steady-state rows
 - **hermesc:** the `hermes-compiler` package react-native depends on, `hermesc/<os>-bin/hermesc`, which Expo runs
   when nothing overrides it. sdk-55: release 0.14.1, bytecode version 96. sdk-58 and Bluesky: release 260318099.0.5,
   bytecode version 99.
-- **`expo export` flags:** `-emit-binary -out <tmp>/index.hbc <tmp>/index.js -O`.
+- **`expo export` flags:** `-emit-binary -out <tmp>/index.hbc <tmp>/index.js -O`. The study ran without maps;
+  `tide export` passes `--source-maps`, which adds `-output-source-map`, as the embedded build does.
 - **Embedded build flags** (React Native Gradle plugin `BundleHermesCTask`, template defaults):
   `-w -emit-binary -max-diagnostic-width=80 -out <bundle>.hbc <bundle> -O -output-source-map`.
 - **Delta flags:** Expo's, plus `-base-bytecode=<base .hbc>`.

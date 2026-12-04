@@ -1,7 +1,15 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 
 import type { JsonObject } from "@tide-ota/protocol";
@@ -9,7 +17,7 @@ import { replyKey } from "@tide-ota/protocol";
 
 import type { Runner } from "./hermes-delta.ts";
 import type { Env } from "./keys.ts";
-import type { ProjectExport } from "./publish-export.ts";
+import type { ExportedPlatform, ProjectExport } from "./publish-export.ts";
 import type { Platform } from "./publish-record.ts";
 import type { PublishOptions } from "./publish.ts";
 import {
@@ -34,12 +42,13 @@ import {
   EXPORT_LIMIT,
   encodeProjectExport,
   readExport,
+  readRegular,
 } from "./publish-export.ts";
 import { PublishError, platformsOf } from "./publish-record.ts";
 import { parsed, report } from "./publish.ts";
 
 export const EXPORT_USAGE =
-  "usage: tide export --out <dir> [--platform ios|android]... [--runtime-version <version>] [--project-root <dir>] [--pass-env <name>]... [--base-bytecode <platform>=<file>]";
+  "usage: tide export --out <dir> [--platform ios|android]... [--runtime-version <version>] [--project-root <dir>] [--pass-env <name>]... [--base-bytecode <platform>=<file>] [--source-maps <dir>]";
 const STDOUT_LIMIT = 16 * 1024 * 1024;
 // What every child sees from the caller: locale, paths and CI flags, and what Expo inlines into the public bundle.
 const INHERITED = /^(?:PATH|HOME|TMPDIR|LANG|LANGUAGE|TZ|CI|LC_[A-Z]+|EXPO_PUBLIC_\w+)$/;
@@ -69,7 +78,7 @@ async function run(
   env: Env,
   { out: print, now = Date.now, cwd = process.cwd() }: PublishOptions,
 ) {
-  const { out, platforms, runtimeVersion, projectRoot, passEnv, base } = parse(args, cwd);
+  const { out, maps, platforms, runtimeVersion, projectRoot, passEnv, base } = parse(args, cwd);
   const childEnv = environment(env, passEnv);
   const runner: Runner = (command, path, args, dir, stdout) =>
     runChild(command, path, args, dir, childEnv, stdout);
@@ -138,24 +147,24 @@ async function run(
     throw new PublishError(`${EXPORT_FILE} would be over ${EXPORT_LIMIT} bytes`);
   }
 
-  try {
-    mkdirSync(out);
-  } catch (e) {
-    throw new PublishError(
-      (e as NodeJS.ErrnoException).code === "EEXIST"
-        ? "--out already exists: give a new directory"
-        : "--out cannot be created",
-    );
+  newDirectory(out, "--out");
+  if (maps !== undefined) {
+    newDirectory(maps, "--source-maps");
+    // Real paths, so no symlink puts maps where publish reads.
+    if (realpathSync(maps).startsWith(realpathSync(out) + sep)) {
+      throw new PublishError("--source-maps must be outside --out");
+    }
   }
   const staging = mkdtempSync(join(tmpdir(), "tide-export-"));
   const wrapper = compiler === undefined ? undefined : deltaWrapper(compiler);
   try {
     const selected = platforms.flatMap((p) => ["--platform", p]);
+    // Always, so --source-maps changes no published byte: hermesc moves debug info into the map.
     await runTool(
       projectRoot,
       wrapper === undefined ? childEnv : { ...childEnv, [OVERRIDE_VARIABLE]: wrapper.override },
       "expo",
-      ["export", "--output-dir", staging, ...selected],
+      ["export", "--output-dir", staging, "--source-maps", ...selected],
     );
     const exported = await readExport(
       staging,
@@ -164,6 +173,7 @@ async function run(
     if (wrapper !== undefined) checkDelta(exported.platforms, wrapper);
     // Only what metadata.json names: Expo also copies the project's public/ folder into its output.
     for (const [path, bytes] of exported.files) write(join(out, "dist", path), bytes);
+    if (maps !== undefined) writeMaps(maps, staging, exported.platforms);
   } finally {
     for (const dir of [staging, wrapper?.scratch]) {
       if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
@@ -187,6 +197,7 @@ function parse(args: readonly string[], cwd: string) {
         "project-root": { type: "string" },
         "pass-env": { type: "string", multiple: true },
         "base-bytecode": { type: "string", multiple: true },
+        "source-maps": { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -208,6 +219,7 @@ function parse(args: readonly string[], cwd: string) {
   return {
     // All against the caller's directory, before any child runs elsewhere.
     out: resolve(cwd, values.out),
+    maps: values["source-maps"] === undefined ? undefined : resolve(cwd, values["source-maps"]),
     projectRoot: resolve(cwd, values["project-root"] ?? "."),
     platforms,
     runtimeVersion,
@@ -256,6 +268,36 @@ async function appCertificate(
   // One CERTIFICATE block and whitespace only, so the export can carry nothing else from the file.
   await (chain ? validRoot : validCertificate)(pem, "updates.codeSigningCertificate", now);
   return pem;
+}
+
+/** Writes each launch bundle beside its map, as Expo lays them out; never in --out, as maps hold the app's source. */
+function writeMaps(
+  maps: string,
+  staging: string,
+  platforms: readonly (ExportedPlatform & { platform: Platform })[],
+): void {
+  for (const { platform, bundle, bundlePath } of platforms) {
+    const map = readRegular(
+      join(staging, `${bundlePath}.map`),
+      Infinity,
+      `the ${platform} source map`,
+    );
+    write(join(maps, bundlePath), bundle.bytes);
+    write(join(maps, `${bundlePath}.map`), map);
+  }
+}
+
+/** Creates the directory `path` that `flag` names, refusing one that exists. */
+function newDirectory(path: string, flag: string): void {
+  try {
+    mkdirSync(path);
+  } catch (e) {
+    throw new PublishError(
+      (e as NodeJS.ErrnoException).code === "EEXIST"
+        ? `${flag} already exists: give a new directory`
+        : `${flag} cannot be created`,
+    );
+  }
 }
 
 /** Writes a new file at `path`, creating its directories. */
