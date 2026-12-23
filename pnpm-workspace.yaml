@@ -9,7 +9,7 @@ catalog:
   "@types/node": ^26.6.6
   # Exact: a fast-check seed replays only under the same generator version.
   fast-check: 4.10.2
-  hono: ^4.13.18
+  hono: ^4.13.26
   typescript: 7.0.2
   vitest: ^5.1.0
   wrangler: ^4.163.0
